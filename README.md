@@ -111,7 +111,8 @@ Supported: `.mp3`, `.opus`, `.flac`. (`.m4a` / AAC and Ogg Vorbis are not suppor
 files, so untagged or badly tagged music ends up in the wrong place or shows up as "Unknown". Before you copy anything over,
 run your library through a tagger such as [beets](https://beets.io/) (or MusicBrainz Picard) so every file has a proper
 title, artist, album artist, album, track and disc number, year and embedded cover art. With beets that is
-`beet import ~/Music`, followed by `beet fetchart -f` and `beet embedart` if some albums have no cover. Clean tags
+`beet import ~/Music`, and if some albums have no cover, enable the `fetchart` and `embedart` plugins and run
+`beet fetchart` and `beet embedart`. Clean tags
 also mean multi-disc albums group correctly and the Albums shelves look their best.
 
 ## Things worth knowing
