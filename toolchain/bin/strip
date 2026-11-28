@@ -1,0 +1,3 @@
+#!/bin/sh
+# ios4ld never emits local symbols or debug info, so there is nothing to strip.
+exit 0

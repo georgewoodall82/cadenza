@@ -1,0 +1,8 @@
+.theos/
+packages/
+obj/
+*.pyc
+__pycache__/
+# local assistant notes (kept out of the public repo, see DEVELOPMENT.md)
+AGENTS.md
+.DS_Store

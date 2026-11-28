@@ -1,0 +1,20 @@
+#import <UIKit/UIKit.h>
+#import "TPViews.h"
+#import "TPNowPlaying.h"
+
+// Owns the tab bar, the mini player, the library tabs and the Now Playing sheet.
+@interface TPRootController : UIViewController <TPTabBarDelegate, TPNowPlayingDelegate> {
+    UIView *container;
+    TPTabBar *tabBar;
+    TPMiniPlayer *mini;
+    TPProgressBar *scanBar;
+    NSMutableArray *tabControllers;   // lazily created UINavigationControllers
+    int selectedTab;
+    BOOL miniVisible;
+    BOOL nowPlayingVisible;
+    TPNowPlayingController *nowPlaying;
+    NSTimer *miniTimer;
+}
+- (void)showNowPlaying;
+- (void)hideNowPlaying;
+@end

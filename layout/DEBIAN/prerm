@@ -1,0 +1,5 @@
+#!/bin/sh
+killall Tempo >/dev/null 2>&1
+launchctl unload /Library/LaunchDaemons/com.ios4music.tempod.plist >/dev/null 2>&1
+killall tempod >/dev/null 2>&1
+exit 0

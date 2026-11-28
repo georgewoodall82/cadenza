@@ -1,0 +1,30 @@
+#!/bin/sh
+# Drop folder for music, writable by the mobile user.
+mkdir -p /var/mobile/Media/Music
+chown mobile:mobile /var/mobile/Media/Music 2>/dev/null
+chmod 755 /Applications/Tempo.app/Tempo 2>/dev/null
+
+# Background player service (tempod). Only devices that cannot multitask need it: the iPod touch 2G
+# (iPod2,x) and the original iPhone / iPhone 3G. Everything newer (iPod touch 3/4/5, ...) keeps playing
+# in the background natively, so the service is not kept there.
+PLIST=/Library/LaunchDaemons/com.ios4music.tempod.plist
+MACHINE=$(uname -m 2>/dev/null)
+case "$MACHINE" in
+	""|iPod1,*|iPod2,*|iPhone1,*) NEEDS_SERVICE=1 ;;
+	*) NEEDS_SERVICE=0 ;;
+esac
+rm -f /var/tmp/com.ios4music.tempod.sock
+launchctl unload "$PLIST" >/dev/null 2>&1
+if [ "$NEEDS_SERVICE" = 1 ] && [ -x /usr/libexec/tempod ] && [ -f "$PLIST" ]; then
+	chmod 755 /usr/libexec/tempod
+	launchctl load -w "$PLIST" >/dev/null 2>&1
+else
+	killall tempod >/dev/null 2>&1
+	rm -f "$PLIST" /usr/libexec/tempod
+fi
+
+# make SpringBoard notice the new icon
+if [ -x /usr/bin/uicache ]; then
+	su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1
+fi
+exit 0

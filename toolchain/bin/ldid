@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Minimal ldid stand-in: `ldid -S[entitlements.xml] file` -> ad-hoc signature."""
+import os, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "tools"))
+import ios4ld
+
+ents = None
+files = []
+sign = False
+for a in sys.argv[1:]:
+    if a.startswith("-S"):
+        sign = True
+        if len(a) > 2:
+            ents = open(a[2:], "rb").read()
+    elif a.startswith("-"):
+        pass
+    else:
+        files.append(a)
+if not sign:
+    sys.exit(0)
+for f in files:
+    try:
+        name = re.sub(r'\.[0-9a-f]{8}\.unsigned$', '', os.path.basename(f))
+        # Entitlements only go into the armv7 slices (they matter on iOS 5-9 to keep the sandbox off);
+        # the armv6 slice (iOS 4, iPod touch 2G) stays a plain ad-hoc signature.
+        ios4ld.sign_in_place(f, ident=name, entitlements=ents, ents_subtypes=(ios4ld.CPU_SUBTYPE_V7,))
+    except ios4ld.LinkError as e:
+        sys.exit("ldid: %s" % e)

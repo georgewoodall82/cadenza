@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""
+clang driver shim for Theos on a Linux host that has no iOS toolchain.
+
+  * compile steps (-c/-S/-E) go to the host clang, retargeted to armv6/armv7-apple-ios (ARM mode only)
+  * link steps go to tools/ios4ld.py (our small Mach-O linker + ad-hoc signer)
+"""
+import os, re, subprocess, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LINKER = os.path.join(HERE, "..", "..", "tools", "ios4ld.py")
+REAL_CLANG = os.environ.get("IOS4_HOST_CLANG", "/usr/bin/clang")
+
+def main(argv):
+    if "--version" in argv or "-dumpversion" in argv:
+        os.execv(REAL_CLANG, [REAL_CLANG] + argv)
+    arch = "armv6"
+    sysroot = None
+    target = None
+    minver = "4.0"
+    rest = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "-arch":
+            arch = argv[i + 1]; i += 2; continue
+        if a == "-isysroot":
+            sysroot = argv[i + 1]; rest += [a, argv[i + 1]]; i += 2; continue
+        if a == "-target":
+            target = argv[i + 1]; i += 2; continue
+        m = re.match(r"-miphoneos-version-min=(.*)", a)
+        if m:
+            minver = m.group(1); i += 1; continue
+        rest.append(a); i += 1
+    if target:
+        m = re.match(r"[a-z0-9]+-apple-ios([0-9.]+)", target)
+        if m:
+            minver = m.group(1)
+    if arch not in ("armv6", "armv7"):
+        sys.exit("ios4 clang shim: only armv6 and armv7 are supported here (got %s)" % arch)
+
+    compiling = any(a in ("-c", "-S", "-E", "-fsyntax-only") for a in rest)
+    if compiling:
+        cmd = [REAL_CLANG, "-target", "%s-apple-ios%s" % (arch, minver), "-marm",
+               "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0",
+               "-fobjc-runtime=ios-%s" % minver,
+               "-Wno-deprecated-declarations", "-Wno-unknown-warning-option"]
+        if arch == "armv7":
+            cmd.append("-mno-movt")   # no movw/movt pairs: ios4ld only knows the classic relocation types
+        cmd += rest
+        os.execv(REAL_CLANG, cmd)
+
+    # ---- link
+    objs, out, libs = [], "a.out", []
+    skip_next = {"-o", "-Xlinker", "-multiply_defined", "-install_name", "-rpath", "-resource-dir", "-x"}
+    j = 0
+    link = []
+    while j < len(rest):
+        a = rest[j]
+        if a == "-o":
+            out = rest[j + 1]; j += 2; continue
+        if a in ("-lroot", "-lroot_oldabi", "-lroot_newabi"):   # Theos libroot: rootless helper, not needed on iOS 4
+            j += 1; continue
+        if a == "-weak_framework":
+            link += ["-framework", rest[j + 1]]; j += 2; continue
+        if a == "-framework":
+            link += [a, rest[j + 1]]; j += 2; continue
+        if a in ("-Xlinker", "-multiply_defined", "-install_name", "-rpath", "-resource-dir", "-x", "-stdlib"):
+            j += 2; continue
+        if a.startswith("-Wl,") or a.startswith("-f") or a.startswith("-m") or a.startswith("-W") \
+                or a.startswith("-O") or a.startswith("-g") or a in ("-dynamiclib", "-bundle", "-shared"):
+            j += 1; continue
+        link.append(a); j += 1
+    cmd = [sys.executable, LINKER, "-syslibroot", sysroot or os.environ.get("IOS4_SDK", ""), "-min", minver, "-arch", arch, "-o", out] + link
+    sys.exit(subprocess.call(cmd))
+
+main(sys.argv[1:])

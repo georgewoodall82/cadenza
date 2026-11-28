@@ -1,0 +1,8 @@
+Origin: Cadenza
+Label: Cadenza
+Suite: stable
+Version: 1.0
+Codename: ios
+Architectures: iphoneos-arm
+Components: main
+Description: Cadenza - a fast, beautiful music player for the iPod touch 2G-5G

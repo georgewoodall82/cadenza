@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""lipo stand-in: `lipo [-arch X file]... -create -output out`. Builds a real fat file
+(one input = plain copy). Architectures are read from the Mach-O headers."""
+import os, shutil, struct, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "tools"))
+import ios4ld
+
+a = sys.argv[1:]
+out = None
+inputs = []
+i = 0
+while i < len(a):
+    if a[i] == "-output":
+        out = a[i + 1]; i += 2; continue
+    if a[i] == "-arch":
+        inputs.append(a[i + 2]); i += 3; continue
+    if a[i].startswith("-"):
+        i += 1; continue
+    inputs.append(a[i]); i += 1
+if not (out and inputs):
+    sys.exit("lipo: need -create -output <file> and inputs")
+if len(inputs) == 1:
+    shutil.copyfile(inputs[0], out)
+    os.chmod(out, 0o755)
+    sys.exit(0)
+slices = []
+for f in inputs:
+    d = open(f, "rb").read()
+    magic, cpu, sub = struct.unpack("<Iii", d[:12])
+    if magic != 0xFEEDFACE:
+        sys.exit("lipo: %s is not a thin 32-bit Mach-O" % f)
+    slices.append((cpu, sub & 0xFFFFFF, d))
+slices.sort(key=lambda s: s[1])          # armv6 first, then armv7
+open(out, "wb").write(ios4ld.make_fat(slices))
+os.chmod(out, 0o755)

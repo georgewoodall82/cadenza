@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cadenza - a music player for the iPod touch</title>
+<style>
+  :root { --bg:#000; --card:#151517; --text:#fff; --dim:#9a9aa0; --accent:#fa2d48; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system,Helvetica,Arial,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:32px 16px 64px; text-align:center; }
+  h1 { font-size:44px; margin:8px 0 4px; letter-spacing:-1px; }
+  .tag { color:var(--dim); font-size:18px; margin:0 0 24px; }
+  img { width:260px; max-width:70%; height:auto; border-radius:18px; }
+  .card { background:var(--card); border-radius:14px; padding:18px; margin:24px 0; text-align:left; }
+  .card h2 { margin:0 0 8px; font-size:18px; }
+  code { display:block; background:#000; border-radius:8px; padding:10px; color:var(--accent); word-break:break-all; margin:8px 0; }
+  ul { padding-left:20px; margin:8px 0; } li { margin:4px 0; }
+  a { color:var(--accent); }
+  .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; padding:12px 22px; border-radius:24px; font-weight:600; margin:6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cadenza</h1>
+  <p class="tag">A fast, beautiful, gapless music player for the iPod touch 2G - 5G</p>
+  <img src="screenshots/albums.png" alt="Cadenza on an iPod touch">
+  <p>
+    <a class="btn" href="https://github.com/georgewoodall82/cadenza/releases/latest">Download .deb</a>
+    <a class="btn" href="https://github.com/georgewoodall82/cadenza">GitHub</a>
+  </p>
+  <div class="card">
+    <h2>Add this source in Cydia, Sileo or Zebra</h2>
+    <code>https://georgewoodall82.github.io/cadenza/</code>
+    Then search for <b>Cadenza</b> and install it.
+  </div>
+  <div class="card">
+    <h2>Why Cadenza</h2>
+    <ul>
+      <li>iPod touch 2G, 3G, 4G and 5G: iOS 4.2.1 up to 9.3.5, one download</li>
+      <li>Extremely smooth, designed on the slowest iPod ever made</li>
+      <li>Gapless playback for Opus and FLAC</li>
+      <li>MP3, Opus and FLAC with full tag and cover art support</li>
+      <li>Keeps playing in the background, lock-screen info and cover art</li>
+      <li>Apple-Music-style dark interface, an Albums page built for big libraries</li>
+      <li>Under 1 MB, free and open source</li>
+    </ul>
+  </div>
+</main>
+</body>
+</html>

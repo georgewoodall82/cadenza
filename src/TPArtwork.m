@@ -1,0 +1,393 @@
+#import "TPArtwork.h"
+#import "TPLibrary.h"
+#import "TPTags.h"
+#import "TPViews.h"
+#import "TPTheme.h"
+#import <ImageIO/ImageIO.h>
+#import <CommonCrypto/CommonDigest.h>
+
+NSString *const TPArtworkDidLoadNotification = @"TPArtworkDidLoad";
+
+static const CGFloat kThumbPoints = 160.0f;
+static const CGFloat kLargePoints = 300.0f;
+
+static NSString *TPMD5(NSString *s) {
+    const char *c = [s UTF8String];
+    unsigned char d[CC_MD5_DIGEST_LENGTH];
+    CC_MD5(c, (CC_LONG)strlen(c), d);
+    char out[33];
+    for (int i = 0; i < 16; i++) sprintf(out + 2 * i, "%02x", d[i]);
+    return [NSString stringWithUTF8String:out];
+}
+
+// Draws `src` aspect-filled into a fresh px x px opaque BGRA bitmap and wraps it as a UIImage.
+static CGImageRef TPCreateSquareImage(CGImageRef src, int px) {
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, px, px, 8, 0, cs, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return NULL;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGFloat w = (CGFloat)CGImageGetWidth(src), h = (CGFloat)CGImageGetHeight(src);
+    CGFloat s = (CGFloat)px / (w < h ? w : h);
+    CGFloat dw = w * s, dh = h * s;
+    CGContextDrawImage(ctx, CGRectMake(((CGFloat)px - dw) / 2, ((CGFloat)px - dh) / 2, dw, dh), src);
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return out;
+}
+
+static CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
+    if (!src) return NULL;
+    NSDictionary *opts = [NSDictionary dictionaryWithObjectsAndKeys:
+                          (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailFromImageAlways,
+                          (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailWithTransform,
+                          [NSNumber numberWithInt:px], (id)kCGImageSourceThumbnailMaxPixelSize,
+                          nil];
+    CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, (CFDictionaryRef)opts);
+    if (!thumb) return NULL;
+    CGImageRef sq = TPCreateSquareImage(thumb, px);
+    CGImageRelease(thumb);
+    return sq;
+}
+
+@implementation TPArtworkStore
+
++ (TPArtworkStore *)shared {
+    static TPArtworkStore *s = nil;
+    if (!s) s = [[TPArtworkStore alloc] init];
+    return s;
+}
+
+- (id)init {
+    if ((self = [super init])) {
+        thumbCache = [[NSCache alloc] init];
+        [thumbCache setCountLimit:90];
+        largeCache = [[NSCache alloc] init];
+        [largeCache setCountLimit:3];
+        smallCache = [[NSCache alloc] init];
+        [smallCache setCountLimit:160];
+        cardCache = [[NSCache alloc] init];
+        [cardCache setCountLimit:48];
+        stack = [[NSMutableArray alloc] init];
+        pending = [[NSMutableSet alloc] init];
+        missing = [[NSMutableSet alloc] init];
+        cond = [[NSCondition alloc] init];
+        scale = [[UIScreen mainScreen] scale];
+        if (scale < 1.0f) scale = 1.0f;
+        NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+        NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
+        dir = [[[base stringByAppendingPathComponent:@"Tempo"] stringByAppendingPathComponent:@"art"] retain];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [thumbCache release]; [largeCache release]; [cardCache release]; [smallCache release]; [stack release]; [pending release];
+    [missing release]; [cond release]; [dir release];
+    [super dealloc];
+}
+
+#pragma mark - public
+
+// Queues a request (cond must be held). Only the newest requests matter: a fast flick through the list would
+// otherwise leave the worker busy with covers that scrolled away long ago, so the oldest ones are dropped and simply
+// asked for again if their row is ever drawn again.
+- (void)enqueueLocked:(NSDictionary *)req {
+    [pending addObject:[req objectForKey:@"key"]];
+    [stack addObject:req];
+    while ([stack count] > 24) {
+        [pending removeObject:[[stack objectAtIndex:0] objectForKey:@"key"]];
+        [stack removeObjectAtIndex:0];
+    }
+    if (!started) {
+        started = YES;
+        [NSThread detachNewThreadSelector:@selector(workerMain) toTarget:self withObject:nil];
+    }
+    [cond signal];
+}
+
+- (UIImage *)cachedForAlbum:(TPAlbum *)album large:(BOOL)large {
+    if (!album) return nil;
+    NSString *key = [album.key stringByAppendingString:(large ? @"|l" : @"|t")];
+    UIImage *img = [(large ? largeCache : thumbCache) objectForKey:key];
+    if (img) return img;
+    if ([missing containsObject:album.key]) return nil;
+    [cond lock];
+    BOOL already = [pending containsObject:key];
+    if (!already) {
+        TPTrack *t = [album artworkTrack];
+        if (t) {
+            [self enqueueLocked:[NSDictionary dictionaryWithObjectsAndKeys:
+                                 key, @"key",
+                                 album.key, @"album",
+                                 t.path, @"path",
+                                 [NSNumber numberWithBool:t.hasArtwork], @"embedded",
+                                 [NSNumber numberWithBool:large], @"large", nil]];
+        }
+    }
+    [cond unlock];
+    return nil;
+}
+
+static NSString *TPSmallSuffix(int size, BOOL circle) {
+    static NSMutableDictionary *cache = nil;         // main thread only
+    if (!cache) cache = [[NSMutableDictionary alloc] init];
+    NSNumber *k = [NSNumber numberWithInt:size * 2 + (circle ? 1 : 0)];
+    NSString *s = [cache objectForKey:k];
+    if (!s) {
+        s = [NSString stringWithFormat:@"|s%d%@", size, circle ? @"c" : @""];
+        [cache setObject:s forKey:k];
+    }
+    return s;
+}
+
+- (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle {
+    if (!album) return nil;
+    NSString *key = [album.key stringByAppendingString:TPSmallSuffix((int)size, circle)];
+    UIImage *img = [smallCache objectForKey:key];
+    if (img) return img;
+    [cond lock];
+    if (![pending containsObject:key]) {
+        TPTrack *t = [album artworkTrack];
+        if (t) {
+            [self enqueueLocked:[NSDictionary dictionaryWithObjectsAndKeys:
+                                 key, @"key",
+                                 album.key, @"album",
+                                 t.path, @"path",
+                                 [NSNumber numberWithBool:t.hasArtwork], @"embedded",
+                                 [NSNumber numberWithBool:NO], @"large",
+                                 [NSNumber numberWithBool:YES], @"small",
+                                 [NSNumber numberWithFloat:(float)size], @"side",
+                                 [NSNumber numberWithBool:circle], @"circle", nil]];
+        }
+    }
+    [cond unlock];
+    return nil;
+}
+
+- (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side {
+    if (!album) return nil;
+    UIImage *img = [cardCache objectForKey:album.key];
+    if (img) return img;
+    NSString *key = [album.key stringByAppendingString:@"|c"];
+    [cond lock];
+    if (![pending containsObject:key]) {
+        TPTrack *t = [album artworkTrack];
+        if (t) {
+            [self enqueueLocked:[NSDictionary dictionaryWithObjectsAndKeys:
+                                 key, @"key",
+                                 album.key, @"album",
+                                 t.path, @"path",
+                                 [NSNumber numberWithBool:t.hasArtwork], @"embedded",
+                                 [NSNumber numberWithBool:NO], @"large",
+                                 [NSNumber numberWithBool:YES], @"card",
+                                 [NSNumber numberWithFloat:(float)side], @"side",
+                                 album.title ? album.title : @"", @"title",
+                                 album.artist ? album.artist : @"", @"artist", nil]];
+        }
+    }
+    [cond unlock];
+    return nil;
+}
+
+- (UIImage *)thumbForAlbum:(TPAlbum *)album { return [self cachedForAlbum:album large:NO]; }
+- (UIImage *)largeForAlbum:(TPAlbum *)album { return [self cachedForAlbum:album large:YES]; }
+
+- (BOOL)albumHasNoArtwork:(TPAlbum *)album {
+    return album && [missing containsObject:album.key];
+}
+
+- (void)purgeMemory {
+    [thumbCache removeAllObjects];
+    [largeCache removeAllObjects];
+    [cardCache removeAllObjects];
+    [smallCache removeAllObjects];
+}
+
+- (void)clearDiskCache {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:NULL])
+        [fm removeItemAtPath:[dir stringByAppendingPathComponent:n] error:NULL];
+    [missing removeAllObjects];
+    [self purgeMemory];
+}
+
+- (unsigned long long)diskCacheSize {
+    unsigned long long total = 0;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
+        NSDictionary *a = [fm attributesOfItemAtPath:[dir stringByAppendingPathComponent:n] error:NULL];
+        total += [[a objectForKey:NSFileSize] unsignedLongLongValue];
+    }
+    return total;
+}
+
+#pragma mark - worker
+
+- (void)workerMain {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [NSThread setThreadPriority:0.35];
+    for (;;) {
+        NSAutoreleasePool *p2 = [[NSAutoreleasePool alloc] init];
+        [cond lock];
+        while ([stack count] == 0) [cond wait];
+        NSDictionary *req = [[stack lastObject] retain];
+        [stack removeLastObject];
+        [cond unlock];
+        [self process:req];
+        [req release];
+        [p2 drain];
+    }
+    [pool drain];
+}
+
+- (NSData *)folderArtworkForTrackPath:(NSString *)path {
+    NSString *d = [path stringByDeletingLastPathComponent];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm contentsOfDirectoryAtPath:d error:NULL];
+    NSArray *prefixes = [NSArray arrayWithObjects:@"cover", @"folder", @"front", @"album", nil];
+    for (NSString *prefix in prefixes) {
+        for (NSString *n in names) {
+            NSString *l = [n lowercaseString];
+            if (![l hasPrefix:prefix]) continue;
+            NSString *ext = [l pathExtension];
+            if ([ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"] || [ext isEqualToString:@"png"]) {
+                NSData *data = [NSData dataWithContentsOfFile:[d stringByAppendingPathComponent:n]];
+                if (data) return data;
+            }
+        }
+    }
+    return nil;
+}
+
+- (void)process:(NSDictionary *)req {
+    NSString *key = [req objectForKey:@"key"];
+    NSString *albumKey = [req objectForKey:@"album"];
+    NSString *path = [req objectForKey:@"path"];
+    BOOL large = [[req objectForKey:@"large"] boolValue];
+    // a derived image (album-grid card or list-row art) is wanted, built from the thumbnail
+    BOOL card = [[req objectForKey:@"card"] boolValue] || [[req objectForKey:@"small"] boolValue];
+    int px = (int)((large ? kLargePoints : kThumbPoints) * scale);
+
+    NSString *file = [dir stringByAppendingPathComponent:
+                      [NSString stringWithFormat:@"%@_%d.jpg", TPMD5(albumKey), px]];
+    NSString *noneMarker = [dir stringByAppendingPathComponent:
+                            [NSString stringWithFormat:@"%@.none", TPMD5(albumKey)]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    CGImageRef cg = NULL;
+    BOOL fromDisk = NO;
+
+    if ([fm fileExistsAtPath:file]) {
+        NSURL *url = [NSURL fileURLWithPath:file];
+        CGImageSourceRef src = CGImageSourceCreateWithURL((CFURLRef)url, NULL);
+        if (src) {
+            CGImageRef raw = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+            if (raw) {
+                cg = TPCreateSquareImage(raw, px);   // force decode into a plain bitmap
+                CGImageRelease(raw);
+                fromDisk = (cg != NULL);
+            }
+            CFRelease(src);
+        }
+    } else if ([fm fileExistsAtPath:noneMarker]) {
+        if (card) [self buildCard:req art:nil];
+        [self finishMissing:key albumKey:albumKey];
+        return;
+    }
+
+    if (!cg) {
+        NSData *data = nil;
+        if ([[req objectForKey:@"embedded"] boolValue]) data = TPReadArtworkForPath(path);
+        if (!data) data = [self folderArtworkForTrackPath:path];
+        if (data) {
+            CGImageSourceRef src = CGImageSourceCreateWithData((CFDataRef)data, NULL);
+            cg = TPCreateThumbFromSource(src, px);
+            if (src) CFRelease(src);
+        }
+        if (!cg) {
+            [@"" writeToFile:noneMarker atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+            if (card) [self buildCard:req art:nil];
+            [self finishMissing:key albumKey:albumKey];
+            return;
+        }
+    }
+
+    if (!fromDisk) {
+        // persist as JPEG so the next launch is a tiny file read
+        NSMutableData *out = [NSMutableData data];
+        CGImageDestinationRef dst = CGImageDestinationCreateWithData((CFMutableDataRef)out, CFSTR("public.jpeg"), 1, NULL);
+        if (dst) {
+            NSDictionary *props = [NSDictionary dictionaryWithObject:[NSNumber numberWithFloat:0.82f]
+                                                              forKey:(id)kCGImageDestinationLossyCompressionQuality];
+            CGImageDestinationAddImage(dst, cg, (CFDictionaryRef)props);
+            if (CGImageDestinationFinalize(dst)) [out writeToFile:file atomically:YES];
+            CFRelease(dst);
+        }
+    }
+
+    UIImage *img = [UIImage imageWithCGImage:cg scale:scale orientation:UIImageOrientationUp];
+    CGImageRelease(cg);
+    if (card) {
+        [thumbCache setObject:img forKey:[albumKey stringByAppendingString:@"|t"]];
+        [self buildCard:req art:img];
+    } else {
+        [(large ? largeCache : thumbCache) setObject:img forKey:key];
+    }
+    [self finished:key albumKey:albumKey];
+}
+
+- (void)buildCard:(NSDictionary *)req art:(UIImage *)art {
+    if ([[req objectForKey:@"small"] boolValue]) {
+        UIImage *s = [TPTheme bakedArt:art size:[[req objectForKey:@"side"] floatValue]
+                                circle:[[req objectForKey:@"circle"] boolValue]
+                                radius:([[req objectForKey:@"side"] floatValue] >= 80 ? 6 : 4) scale:scale];
+        if (s) [smallCache setObject:s forKey:[req objectForKey:@"key"]];
+        return;
+    }
+    UIImage *img = [TPAlbumGridRowView renderCardWithArt:art
+                                                   title:[req objectForKey:@"title"]
+                                                  artist:[req objectForKey:@"artist"]
+                                                    side:[[req objectForKey:@"side"] floatValue]
+                                                   scale:scale];
+    if (img) [cardCache setObject:img forKey:[req objectForKey:@"album"]];
+}
+
+- (void)finishMissing:(NSString *)key albumKey:(NSString *)albumKey {
+    [self performSelectorOnMainThread:@selector(markMissing:) withObject:albumKey waitUntilDone:NO];
+    [self finished:key albumKey:albumKey];
+}
+
+- (void)markMissing:(NSString *)albumKey {
+    [missing addObject:albumKey];
+}
+
+- (void)finished:(NSString *)key albumKey:(NSString *)albumKey {
+    [cond lock];
+    [pending removeObject:key];
+    [cond unlock];
+    [self performSelectorOnMainThread:@selector(postLoaded:) withObject:albumKey waitUntilDone:NO];
+}
+
+- (void)postLoaded:(NSString *)albumKey {
+    [[NSNotificationCenter defaultCenter] postNotificationName:TPArtworkDidLoadNotification
+                                                        object:self
+                                                      userInfo:[NSDictionary dictionaryWithObject:albumKey forKey:@"key"]];
+}
+
+#pragma mark - colours
+
++ (UIColor *)averageColorOfImage:(UIImage *)img {
+    if (!img || !img.CGImage) return nil;
+    unsigned char px[4] = {0, 0, 0, 0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, 1, 1, 8, 4, cs, kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nil;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), img.CGImage);
+    CGContextRelease(ctx);
+    return [UIColor colorWithRed:px[0] / 255.0f green:px[1] / 255.0f blue:px[2] / 255.0f alpha:1.0f];
+}
+@end

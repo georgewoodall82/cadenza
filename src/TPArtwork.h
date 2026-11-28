@@ -1,0 +1,40 @@
+#import <UIKit/UIKit.h>
+#import "TPModels.h"
+
+extern NSString *const TPArtworkDidLoadNotification;   // userInfo: key (album key)
+
+// Loads, downsizes, decodes and caches album artwork off the main thread.
+// Memory use is bounded (NSCache) and decoded images are small bitmaps so
+// scrolling never has to decode a JPEG.
+@interface TPArtworkStore : NSObject {
+    NSCache *thumbCache;
+    NSCache *largeCache;
+    NSCache *smallCache;          // list-row art baked at display size (rounded or circular)
+    NSCache *cardCache;           // finished album-grid cards (cover + text), see cardForAlbum:
+    NSMutableArray *stack;        // pending requests, newest last (LIFO keeps scrolling snappy)
+    NSMutableSet *pending;
+    NSMutableSet *missing;
+    NSCondition *cond;
+    NSString *dir;
+    CGFloat scale;
+    BOOL started;
+}
++ (TPArtworkStore *)shared;
+
+// Return the cached image or nil; on a miss the load is scheduled and
+// TPArtworkDidLoadNotification fires when it is ready.
+- (UIImage *)thumbForAlbum:(TPAlbum *)album;
+- (UIImage *)largeForAlbum:(TPAlbum *)album;
+// Album-grid card: rounded cover plus title and artist, pre-rendered at exactly the size it is shown
+// (side = cover edge in points). Same miss behaviour as above; albums without cover get a placeholder card.
+- (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side;
+// Cover for list rows, pre-rendered at exactly `size` points (circle = artist style). Same miss behaviour.
+- (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle;
+- (BOOL)albumHasNoArtwork:(TPAlbum *)album;
+
+- (void)purgeMemory;
+- (void)clearDiskCache;
+- (unsigned long long)diskCacheSize;
+
++ (UIColor *)averageColorOfImage:(UIImage *)img;
+@end
