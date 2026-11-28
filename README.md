@@ -107,6 +107,13 @@ background, with a progress bar, and remembers the result, so later launches are
 
 Supported: `.mp3`, `.opus`, `.flac`. (`.m4a` / AAC and Ogg Vorbis are not supported yet.)
 
+**Tag your files first (highly recommended).** Cadenza builds its albums, artists and covers from the tags inside your
+files, so untagged or badly tagged music ends up in the wrong place or shows up as "Unknown". Before you copy anything over,
+run your library through a tagger such as [beets](https://beets.io/) (or MusicBrainz Picard) so every file has a proper
+title, artist, album artist, album, track and disc number, year and embedded cover art. With beets that is
+`beet import ~/Music`, followed by `beet fetchart -f` and `beet embedart` if some albums have no cover. Clean tags
+also mean multi-disc albums group correctly and the Albums shelves look their best.
+
 ## Things worth knowing
 
 * Gapless works between two Opus tracks or two FLAC tracks of the same album, played in order, shuffle off.
