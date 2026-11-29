@@ -7,6 +7,18 @@
 #import "TPArtistImages.h"
 #import <QuartzCore/QuartzCore.h>
 
+#if __IPHONE_OS_VERSION_MAX_ALLOWED < 50000
+@interface UIViewController (TPLayoutHook)          // iOS 5+; the 4.3 SDK does not know it (UIKit never calls it on iOS 4)
+- (void)viewDidLayoutSubviews;
+@end
+#endif
+
+#if __IPHONE_OS_VERSION_MAX_ALLOWED < 110000
+@interface UIViewController (TPSafeAreaHook)        // iOS 11+; only ever called there
+- (void)viewSafeAreaInsetsDidChange;
+@end
+#endif
+
 static const CGFloat kTabH = 49;
 static const CGFloat kMiniH = 58;
 
@@ -40,15 +52,25 @@ static const CGFloat kMiniH = 58;
 - (void)buildInterface {
     UIView *v = self.view;
     v.backgroundColor = [TPTheme background];
+    // On iOS 7+ UIKit lets the root view run under the status bar (and, on iPhones with a notch or Dynamic Island, under
+    // that too, plus the home indicator at the bottom). Everything of ours lives in `content`, which is moved clear of the
+    // top; the tab bar grows downwards under the home indicator (see updateInsets).
+    [self measureInsetsTop:&topInset bottom:&bottomInset];
+    content = [[UIView alloc] initWithFrame:CGRectMake(0, topInset, v.bounds.size.width, v.bounds.size.height - topInset)];
+    content.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [v addSubview:content];
+    [content release];
+    v = content;
     CGFloat W = v.bounds.size.width, H = v.bounds.size.height;
+    CGFloat tabH = kTabH + bottomInset;
 
-    container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H - kTabH)];
+    container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H - tabH)];
     container.backgroundColor = [TPTheme background];
     container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [v addSubview:container];
     [container release];
 
-    mini = [[TPMiniPlayer alloc] initWithFrame:CGRectMake(0, H - kTabH - kMiniH, W, kMiniH)];
+    mini = [[TPMiniPlayer alloc] initWithFrame:CGRectMake(0, H - tabH - kMiniH, W, kMiniH)];
     mini.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     mini.hidden = YES;
     [mini setOpenTarget:self action:@selector(showNowPlaying)];
@@ -61,7 +83,7 @@ static const CGFloat kMiniH = 58;
                       [NSNumber numberWithInt:TPIconTabArtists],
                       [NSNumber numberWithInt:TPIconTabSongs],
                       [NSNumber numberWithInt:TPIconTabSettings], nil];
-    tabBar = [[TPTabBar alloc] initWithFrame:CGRectMake(0, H - kTabH, W, kTabH) titles:titles icons:icons];
+    tabBar = [[TPTabBar alloc] initWithFrame:CGRectMake(0, H - tabH, W, tabH) titles:titles icons:icons];
     tabBar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     tabBar.delegate = self;
     [v addSubview:tabBar];
@@ -78,9 +100,78 @@ static const CGFloat kMiniH = 58;
     tabControllers = [[NSMutableArray alloc] initWithObjects:[NSNull null], [NSNull null], [NSNull null], [NSNull null], nil];
 }
 
+// How far the screen furniture covers the root view, in points.
+//  top:    status bar, notch or Dynamic Island: 20 / 44 / 47 / 59 on iOS 7+ (the view is full screen there), 0 where UIKit
+//          already puts the view below the bar (iOS 4 - 6) and while the view is not in a window yet.
+//  bottom: home indicator (34 on iPhones without a Home button), else 0.
+// Measured against where the view really sits in the window, so it is right whichever way UIKit lays the root view out;
+// a taller bar (call in progress) is covered by the same code.
+- (void)measureInsetsTop:(CGFloat *)top bottom:(CGFloat *)bottom {
+    *top = 0; *bottom = 0;
+    UIWindow *win = self.view.window;
+    if (!win) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    UIEdgeInsets safe = TPWindowSafeInsets(win);
+    CGFloat bar = 0;
+    if (!app.statusBarHidden) {
+        CGRect sb = app.statusBarFrame;
+        bar = sb.size.height < sb.size.width ? sb.size.height : sb.size.width;
+    }
+    if (safe.top > bar) bar = safe.top;
+    CGRect r = [self.view convertRect:self.view.bounds toView:nil];
+    CGFloat gap = win.bounds.size.height - CGRectGetMaxY(r);
+    if (gap < 0) gap = 0;
+    *top = bar > r.origin.y ? bar - r.origin.y : 0;
+    *bottom = safe.bottom > gap ? safe.bottom - gap : 0;
+}
+
+- (TPNowPlayingController *)newNowPlaying {
+    TPNowPlayingController *np = [[TPNowPlayingController alloc] init];
+    np.delegate = self;
+    np.sheetSize = content.bounds.size;
+    np.bottomInset = bottomInset;
+    return np;
+}
+
+- (void)updateInsets {
+    CGFloat t, b;
+    [self measureInsetsTop:&t bottom:&b];
+    if (!content || (t == topInset && b == bottomInset)) return;
+    topInset = t;
+    bottomInset = b;
+    CGRect bo = self.view.bounds;
+    content.frame = CGRectMake(0, t, bo.size.width, bo.size.height - t);
+    CGFloat W = content.bounds.size.width, H = content.bounds.size.height, tabH = kTabH + b;
+    tabBar.frame = CGRectMake(0, H - tabH, W, tabH);
+    mini.frame = CGRectMake(0, H - tabH - kMiniH, W, kMiniH);
+    container.frame = CGRectMake(0, 0, W, H - tabH - (miniVisible ? kMiniH : 0));
+    [tabBar setNeedsDisplay];
+    if (nowPlaying && !nowPlayingVisible) {      // laid out for the old size: build it again when needed
+        [nowPlaying.view removeFromSuperview];
+        [nowPlaying release];
+        nowPlaying = nil;
+        if (miniVisible) [self performSelector:@selector(prepareNowPlaying) withObject:nil afterDelay:0.3];
+    } else if (nowPlaying) {
+        nowPlaying.view.frame = content.bounds;
+    }
+}
+
+- (void)viewDidLayoutSubviews {          // iOS 5+; on iOS 4 the view is already below the bar
+    [super viewDidLayoutSubviews];
+    [self updateInsets];
+}
+
+- (void)viewSafeAreaInsetsDidChange {      // iOS 11+
+    [super viewSafeAreaInsetsDidChange];
+    [self updateInsets];
+}
+
+- (void)statusBarFrameChanged { [self.view setNeedsLayout]; }
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(statusBarFrameChanged) name:UIApplicationDidChangeStatusBarFrameNotification object:nil];
     [nc addObserver:self selector:@selector(trackChanged) name:TPPlayerTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(stateChanged) name:TPPlayerStateChangedNotification object:nil];
     [nc addObserver:self selector:@selector(scanProgress:) name:TPLibraryScanProgressNotification object:nil];
@@ -129,7 +220,7 @@ static const CGFloat kMiniH = 58;
     for (UIView *sv in [[v.subviews copy] autorelease]) [sv removeFromSuperview];
     [tabControllers release];
     tabControllers = nil;
-    container = nil; mini = nil; tabBar = nil; scanBar = nil;
+    content = nil; container = nil; mini = nil; tabBar = nil; scanBar = nil;
 
     v.window.backgroundColor = [TPTheme background];
     [[UIApplication sharedApplication] setStatusBarStyle:[TPTheme statusBarStyle]];
@@ -227,9 +318,9 @@ static const CGFloat kMiniH = 58;
     if (want == miniVisible) return;
     miniVisible = want;
     if (want && !nowPlaying) [self performSelector:@selector(prepareNowPlaying) withObject:nil afterDelay:0.8];
-    CGFloat W = self.view.bounds.size.width, H = self.view.bounds.size.height;
+    CGFloat W = content.bounds.size.width, H = content.bounds.size.height;
     mini.hidden = !want;
-    container.frame = CGRectMake(0, 0, W, H - kTabH - (want ? kMiniH : 0));
+    container.frame = CGRectMake(0, 0, W, H - kTabH - bottomInset - (want ? kMiniH : 0));
 }
 
 - (void)trackChanged {
@@ -264,16 +355,15 @@ static const CGFloat kMiniH = 58;
 - (void)showNowPlaying {
     if (nowPlayingVisible || ![[TPPlayer shared] currentTrack]) return;
     if (!nowPlaying) {
-        nowPlaying = [[TPNowPlayingController alloc] init];
-        nowPlaying.delegate = self;
+        nowPlaying = [self newNowPlaying];
     }
     nowPlayingVisible = YES;
     UIView *v = nowPlaying.view;
-    CGRect b = self.view.bounds;
+    CGRect b = content.bounds;
     // Parked with 1 pt showing, not fully off screen: the cached bitmaps below are only built for layers that are on
     // screen, and building them is what made the first frames of the slide stutter. Do it now, then slide.
     v.frame = CGRectMake(0, b.size.height - 1, b.size.width, b.size.height);
-    [self.view addSubview:v];
+    [content addSubview:v];
     [nowPlaying willShow];
     [miniTimer invalidate];
     miniTimer = nil;
@@ -285,7 +375,7 @@ static const CGFloat kMiniH = 58;
 
 - (void)startShowSlide {
     if (!nowPlayingVisible) return;
-    CGRect b = self.view.bounds;
+    CGRect b = content.bounds;
     [UIView beginAnimations:@"np" context:NULL];
     [UIView setAnimationDuration:0.32];
     [UIView setAnimationCurve:UIViewAnimationCurveEaseOut];
@@ -318,8 +408,7 @@ static const CGFloat kMiniH = 58;
 // the whole view.
 - (void)prepareNowPlaying {
     if (nowPlaying || ![[TPPlayer shared] currentTrack]) return;
-    nowPlaying = [[TPNowPlayingController alloc] init];
-    nowPlaying.delegate = self;
+    nowPlaying = [self newNowPlaying];
     [nowPlaying view];
 }
 
@@ -327,7 +416,7 @@ static const CGFloat kMiniH = 58;
     if (!nowPlayingVisible) return;
     nowPlayingVisible = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(startShowSlide) object:nil];
-    CGRect b = self.view.bounds;
+    CGRect b = content.bounds;
     [nowPlaying didHide];                  // stop the scrubber timer before sliding
     [self setSlideRasterized:YES];
     [UIView beginAnimations:@"npHide" context:NULL];

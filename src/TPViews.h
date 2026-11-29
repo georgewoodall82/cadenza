@@ -1,6 +1,10 @@
 #import <UIKit/UIKit.h>
 #import "TPModels.h"
 
+// The notch / Dynamic Island (top) and home indicator (bottom) of a window, in points; all zero on iOS < 11 and on
+// devices without them. Only the 64-bit slice can ask (the 32-bit devices end at iOS 10).
+UIEdgeInsets TPWindowSafeInsets(UIWindow *window);
+
 // ---------------------------------------------------------------------------
 // Generic list row (songs, artists, album tracks). One flat view that draws all
 // its content itself - far cheaper than a stack of UILabels on an ARM11.

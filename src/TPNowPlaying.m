@@ -6,7 +6,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 @implementation TPNowPlayingController
-@synthesize delegate;
+@synthesize delegate, sheetSize, bottomInset;
 
 - (void)dealloc {
     [queueRows release];
@@ -35,8 +35,9 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 }
 
 - (void)loadView {
-    CGRect f = [[UIScreen mainScreen] applicationFrame];
-    CGFloat W = f.size.width, H = f.size.height;
+    CGSize sz = sheetSize;
+    if (sz.width < 1 || sz.height < 1) sz = [[UIScreen mainScreen] applicationFrame].size;
+    CGFloat W = sz.width, H = sz.height;
     UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H)];
     v.backgroundColor = [TPTheme background];
     v.clipsToBounds = YES;
@@ -49,7 +50,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [backdrop release];
 
     // ---- layout, anchored from the bottom so taller screens just get more air
-    CGFloat playCY = H - 40;
+    CGFloat playCY = H - 40 - bottomInset;
     CGFloat timesY = playCY - 58;
     CGFloat scrubY = timesY - 22;
     CGFloat artistY = scrubY - 46;
@@ -272,8 +273,8 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     TPTrack *t = [queueRows objectAtIndex:ip.row];
-    int qi = (int)[[[TPPlayer shared] queue] indexOfObjectIdenticalTo:t];
-    if (qi != NSNotFound && ip.row > 0) [[TPPlayer shared] jumpToQueueIndex:qi];
+    NSUInteger qi = [[[TPPlayer shared] queue] indexOfObjectIdenticalTo:t];
+    if (qi != NSNotFound && ip.row > 0) [[TPPlayer shared] jumpToQueueIndex:(int)qi];
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
 

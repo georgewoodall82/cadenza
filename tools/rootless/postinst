@@ -1,0 +1,14 @@
+#!/bin/sh
+# Rootless jailbreaks (Dopamine, palera1n rootless, ...): everything lives under /var/jb.
+# The music folder is a normal iOS path and stays where it always was.
+mkdir -p /var/mobile/Media/Music
+chown mobile:mobile /var/mobile/Media/Music 2>/dev/null
+chmod 755 /var/jb/Applications/Tempo.app/Tempo 2>/dev/null
+
+# register the app with SpringBoard
+UICACHE=/var/jb/usr/bin/uicache
+[ -x "$UICACHE" ] || UICACHE=$(command -v uicache 2>/dev/null)
+if [ -n "$UICACHE" ]; then
+	"$UICACHE" -p /var/jb/Applications/Tempo.app >/dev/null 2>&1 || "$UICACHE" -a >/dev/null 2>&1
+fi
+exit 0

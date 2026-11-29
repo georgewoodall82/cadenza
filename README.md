@@ -1,58 +1,69 @@
 <h1 align="center">Cadenza</h1>
-<p align="center"><b>A fast, beautiful, gapless music player for the iPod touch 2G, 3G, 4G and 5G.</b><br>
-Apple-Music-style dark UI &middot; MP3, Opus and FLAC &middot; keeps playing in the background &middot; 300 KB to 900 KB</p>
+<p align="center"><b>A fast, beautiful, gapless music player for iPhone and iPod touch, on every iOS from 4.2.1 to 17.</b><br>
+Apple-Music-style UI &middot; MP3, Opus and FLAC &middot; keeps playing in the background &middot; under 2 MB</p>
 
 <p align="center">
-  <img src="docs/screenshots/albums.png" width="300" alt="Cadenza on an iPod touch: the Albums page with Recently Played and Recently Added shelves">
+  <img src="docs/screenshots/albums.png" width="300" alt="Cadenza: the Albums page with Recently Played and Recently Added shelves">
 </p>
 
-Your iPod touch is a great music player, but the stock Music app on old iOS is slow and has no idea what Opus or FLAC is.
-Cadenza is a from-scratch player built for these devices. It was designed on the slowest one, the iPod touch 2G
-(a 532 MHz ARM11 with 128 MB of RAM), so on anything newer it just flies.
+An old iPhone or iPod touch makes a great pocket music player, but the stock Music app is slow on old iOS and has no idea
+what Opus or FLAC is. Cadenza is a from-scratch player for these devices. It was designed on the slowest device that
+runs it, an iPod touch 2G (a 532 MHz ARM11 with 128 MB of RAM), so on anything newer it just flies.
+
+It needs either a **jailbreak** or **[TrollStore](https://github.com/opa334/TrollStore)** (which installs apps without a
+jailbreak on some iOS versions, see [Option 4](#option-4-no-jailbreak-the-ipa-with-trollstore)).
 
 ## Highlights
 
-* **Every iPod touch from the 2nd to the 5th generation.** One download, iOS 4.2.1 up to iOS 9.3.5. iPhones with the
-  same CPUs (3GS, 4, 4S, 5) should work too, but they are not a target.
+* **iOS 4.2.1 up to iOS 17.0, on iPhone and iPod touch.** One download covers both the 32-bit devices (iOS 4.2.1 to
+  10.3.3) and the 64-bit ones (iOS 7.0 to 17.0). Every screen size is supported, from the 3.5-inch iPhone 4 to the
+  6.7-inch iPhones with the Dynamic Island, including the notch and the home indicator.
 * **Extremely smooth.** Every list row is a single flat view that draws itself, covers are decoded once off the main
   thread and cached as tiny thumbnails, and nothing blurs or casts a shadow while you scroll. Scrolling a big album
-  grid stays smooth even on the 2G.
+  grid stays smooth even on a 2G.
 * **Gapless playback** for Opus and FLAC albums played in order. The next track is opened ahead of time and joined with
   sample accuracy, so live albums and DJ mixes are seamless.
 * **Opus** (`.opus`) with a bundled libopus, **FLAC** (`.flac`, up to 24 bit / any sample rate) and **MP3**.
-  Opus gives you CD-like quality at a fraction of the size, which matters when your iPod has 8 GB.
+  Opus gives you CD-like quality at a fraction of the size, which matters on a small device.
 * **Beautiful.** An Apple-Music-inspired interface with big artwork, a colour-tinted Now Playing sheet,
   a scrubber, shuffle / repeat and an Up Next queue. Tap the cover on the Now Playing sheet to open the album, or the
   artist name to open the artist.
 * **Themes.** *Apple Music Dark*, *Apple Music Light* and a glossy *Frutiger Aero* (Windows 7 style glass buttons, bars
   and progress tubes). Pick one in Settings > Appearance > Theme. Themes cost nothing at run time, so they are as
-  smooth as the default on the 2G, and more are easy to add (see DEVELOPMENT.md).
+  smooth as the default on the slowest device, and more are easy to add (see DEVELOPMENT.md).
 * **An Albums page made for big libraries.** Shelves of covers on top (*Recently Played*, *Recently Added*, *Discover*,
   *Heavy Rotation*, a throwback like *From the 90s*), a **Random** button that plays a random album, then your whole
   library as a cover grid or an indexed list with sticky letter headers, an A-Z / decade index, sorting and search.
-* **Keeps playing when you press Home**, on every model. The 3G and later use iOS multitasking, the 2G (which cannot
-  multitask) gets a tiny background service installed automatically.
+* **Keeps playing when you press Home**, on every iOS version. Anything that multitasks uses iOS multitasking; the few
+  old devices that cannot (an iPod touch 2G on iOS 4.2.1) get a tiny background service installed automatically.
 * **Lock-screen and Control Center info** with cover art (iOS 5+), headphone-remote controls, pause on unplug,
   call / alarm interruption handling. It remembers your queue and position.
 * **Reads your tags properly.** ID3v1 / v2.2 / v2.3 / v2.4 (MP3) and Vorbis comments (Opus, FLAC), embedded cover art or
   a `cover.jpg` / `folder.jpg` in the folder, multi-disc albums with "Disc N" headers.
-* **Tiny.** 440 KB for the 2G, 310 KB for the 3G - 5G. It fits on the cramped system partition of an old iOS 4 install.
+* **Tiny.** 450 KB to 600 KB depending on the build (1.6 MB for the one file that fits everything). It fits on the
+  cramped system partition of an old iOS 4 install.
 * **Free and open source (MIT).**
 
-| Device | CPU | Last iOS | Screen | Background playback |
-|--------|-----|----------|--------|---------------------|
-| iPod touch 2G | ARMv6, 532 MHz | 4.2.1 | 320x480 | background service (installed automatically) |
-| iPod touch 3G | ARMv7 (A8) | 5.1.1 | 320x480 | built into iOS |
-| iPod touch 4G | ARMv7 (A4) | 6.1.6 | 640x960 Retina | built into iOS |
-| iPod touch 5G | ARMv7 (A5) | 9.3.5 | 640x1136 Retina | built into iOS |
+## Which iOS versions
 
-> **Honest status:** Cadenza was built and tested on an iPod touch 2G (iOS 4.2.1) and an iPod touch 5G (iOS 9.3.5).
-> The 3G and 4G run the same code as the 5G and should work, but nobody has tried them yet, so please
-> [open an issue](../../issues) either way. FLAC is the newest feature and has had the least real-device time.
+| iOS version | What runs | Background playback | Install with |
+|-------------|-----------|---------------------|--------------|
+| 4.2.1 - 6.1.6 | 32-bit build (ARMv6 / ARMv7): iPod touch 2G - 4G, iPhone 3GS - 4S | iOS 4.2.1 on a device that cannot multitask uses the background service (installed automatically), everything else multitasks | jailbreak, `.deb` |
+| 7.0 - 10.3.3 | the 32-bit build on iPod touch 5G, iPhone 4 - 5c; the 64-bit build on iPhone 5s and later | built into iOS | jailbreak, `.deb` |
+| 11.0 - 17.0 | 64-bit build (arm64): iPhone 5s and later, iPod touch 6G / 7G. Apple dropped 32-bit devices in iOS 11. | built into iOS | jailbreak (`.deb`, or rootless `.deb`) **or TrollStore (`.ipa`)** |
+
+Screens: 320x480 up to 430x932 points, all portrait.
+
+> **Honest status:** Cadenza was built and tested on an iPod touch 2G (iOS 4.2.1) and an iPod touch 5G (iOS 9.3.5). The
+> 64-bit build has been run on an iPhone SE (1st generation); the other iPhone screen sizes (iPhone 6 and later, the
+> notch, the Dynamic Island) are handled in code and have not been seen on a real device yet. The 3G / 4G and the other
+> iOS versions run the same code and should work, but nobody has tried them. The 64-bit build needs a jailbreak that
+> allows ad-hoc signed apps (checkra1n, palera1n, Dopamine, ...) or TrollStore. Please [open an issue](../../issues) if
+> something is off, with your device and iOS version. FLAC is the newest feature and has had the least real-device time.
 
 ## Install
 
-You need a **jailbroken** iPod touch with Cydia. Pick whichever route is easiest.
+Pick a route. **Jailbroken:** options 1 - 3. **Not jailbroken:** [option 4](#option-4-no-jailbreak-the-ipa-with-trollstore).
 
 ### Option 1: Cydia / Sileo / Zebra source (no computer needed)
 
@@ -63,35 +74,40 @@ https://georgewoodall82.github.io/cadenza/
 ```
 
 In Cydia: *Sources > Edit > Add*. This needs the device to be able to open modern HTTPS sites, which iOS 4 - 6 sometimes
-cannot, so if Cydia complains about the source on an older iPod, use option 2 or 3.
+cannot, so if Cydia complains about the source on an older device, use option 2 or 3. The source carries the universal
+package for ordinary (rootful) jailbreaks; on a rootless jailbreak (Dopamine) use `Cadenza-rootless.deb` from option 2.
 
 ### Option 2: install the .deb with a file manager (no computer SSH needed)
 
 1. Download the right file from the [latest release](../../releases/latest):
-   * `Cadenza.deb`: works on **every** iPod touch (900 KB). If in doubt, take this one.
-   * `Cadenza-iPod2G.deb`: iPod touch 2G only, smaller (440 KB), best if Cydia says the system partition is full.
-   * `Cadenza-iPod3G-5G.deb`: iPod touch 3G, 4G, 5G only (310 KB).
-2. Get it onto the iPod (copy it over from a computer with SFTP, or download it in Safari on the iPod), open it in
+   * `Cadenza.deb`: works on **every** device and iOS version above, 32-bit and 64-bit (1.6 MB). If in doubt, take this one.
+   * `Cadenza-iPod2G.deb`: iPod touch 2G only, smaller (about 580 KB), best if Cydia says the system partition is full.
+   * `Cadenza-iPod3G-5G.deb`: iPod touch 3G, 4G, 5G only (about 450 KB).
+   * `Cadenza-arm64.deb`: 64-bit devices only (iPhone 5s and later, iPod touch 6G / 7G, about 470 KB), for rootful jailbreaks
+     (checkra1n, palera1n `-f`, ...).
+   * `Cadenza-rootless.deb`: the same 64-bit build for **rootless** jailbreaks (Dopamine, palera1n's default mode).
+   * `Cadenza.ipa`: the 64-bit build for **TrollStore**, see option 4.
+2. Get it onto the device (copy it over from a computer with SFTP, or download it in Safari on the device), open it in
    **Filza** or **iFile** and tap *Install*.
 
 ### Option 3: one command from your computer (macOS / Linux / WSL)
 
-Install **OpenSSH** from Cydia on the iPod, find its IP address (*Settings > Wi-Fi > (i)*), then:
+Install **OpenSSH** from Cydia on the device, find its IP address (*Settings > Wi-Fi > (i)*), then:
 
 ```sh
 git clone https://github.com/georgewoodall82/cadenza && cd cadenza
-./install.sh 192.168.1.50          # use your iPod's address, password is "alpine" unless you changed it
+./install.sh 192.168.1.50          # use your device's address, password is "alpine" unless you changed it
 ```
 
-The script asks the iPod which model it is, downloads the matching build, copies it over and installs it. Nothing else
-is needed.
+The script asks the device which model it is, downloads the matching build, copies it over and installs it. Nothing else
+is needed. (It uses the 32-bit / universal builds; for a rootless jailbreak install `Cadenza-rootless.deb` as in option 2.)
 
 <details>
 <summary>Doing it by hand, and fixing "no matching host key type found"</summary>
 
 ```sh
-scp -O packages/*.deb root@<ipod-ip>:/tmp/cadenza.deb
-ssh root@<ipod-ip> "dpkg -i /tmp/cadenza.deb && rm /tmp/cadenza.deb"
+scp -O Cadenza.deb root@<device-ip>:/tmp/cadenza.deb
+ssh root@<device-ip> "dpkg -i /tmp/cadenza.deb && rm /tmp/cadenza.deb"
 ```
 
 The iPod touch 2G / 3G only speak old SSH algorithms. A current OpenSSH client refuses them unless you add
@@ -102,11 +118,35 @@ Remove it again with `dpkg -r com.ios4music.tempo`.
 
 If the icon does not show up after installing, respring.
 
-## Put your music on the iPod
+### Option 4: no jailbreak, the .ipa with TrollStore
 
-Copy your files (any folder structure) to **`/var/mobile/Media/Music`** with SFTP (Filza, WinSCP, Cyberduck, `scp`...).
-`~/Documents` inside the app is scanned too, so iTunes File Sharing works as well. Open Cadenza and it scans in the
-background, with a progress bar, and remembers the result, so later launches are instant.
+If your iPhone or iPod touch is **not jailbroken** but can run [TrollStore](https://github.com/opa334/TrollStore), you can
+install Cadenza from the `.ipa`. TrollStore is a one-time install that lets you sideload apps permanently (no 7-day
+expiry, no Apple ID, no computer afterwards).
+
+1. **Install TrollStore** if you do not have it yet. It works on iOS 14.0 to 16.6.1 and on iOS 17.0 (a few exact builds
+   in between are excluded; the TrollStore site has the list and the install guide for your iOS version).
+   If your iOS version is not supported you need a jailbreak instead (options 1 - 3).
+2. On the device, open the [latest release](../../releases/latest) in Safari and download **`Cadenza.ipa`**.
+3. Open the downloaded file and share it to **TrollStore** (Share button > TrollStore), then tap *Install*.
+   Or: in TrollStore tap *+* > *Install IPA File* and pick it.
+4. Cadenza appears on the home screen. Put your music on the device (next section).
+
+The `.ipa` is the 64-bit build (iPhone 5s and later, iPod touch 6G / 7G). TrollStore keeps the app's special
+permissions, which is what lets Cadenza read the music folder, and the player needs no background service, so nothing
+else is installed. To update, install the new `.ipa` over the old one; to remove it, delete the app like any other.
+
+## Put your music on the device
+
+* **Jailbroken:** copy your files (any folder structure) to **`/var/mobile/Media/Music`** with SFTP (Filza, WinSCP,
+  Cyberduck, `scp`...).
+* **Not jailbroken (TrollStore):** use **File Sharing**. Plug the device into a computer, open Finder (macOS) or iTunes
+  (Windows), select the device, open *Files* (Finder) or *File Sharing* (iTunes), pick **Cadenza** and drag your music in.
+  A tool that can browse the device's media folder over USB (iMazing, 3uTools, `ifuse`, ...) should also work: put the
+  files in a folder called `Music`. (Cadenza reads both places; the Files app on the device cannot see either folder.)
+
+`~/Documents` inside the app is scanned too, so File Sharing works on a jailbroken device as well. Open Cadenza and it
+scans in the background, with a progress bar, and remembers the result, so later launches are instant.
 **Settings > Rescan Library** picks up new files.
 
 Supported: `.mp3`, `.opus`, `.flac`. (`.m4a` / AAC and Ogg Vorbis are not supported yet.)
@@ -125,21 +165,26 @@ also mean multi-disc albums group correctly and the Albums shelves look their be
   Mixed formats and MP3 fall back to a normal track change.
 * FLAC: mono and stereo, anything above 16 bit is reduced to 16 bit. ReplayGain tags are not used yet.
 * Everything is designed to run on 128 MB of RAM and a 532 MHz CPU. 24-bit / 96 kHz FLAC plays but uses a fair bit of
-  CPU on the 2G; CD-quality is comfortable.
-* The 2G's background service is `tempod`. On the iPod it is only kept on devices that cannot multitask.
-  Troubleshooting: `launchctl list | grep tempod`, `cat /var/tmp/tempod.log`.
+  CPU on the slowest devices; CD-quality is comfortable.
+* The background service `tempod` is only installed on devices that cannot multitask (an iPod touch 2G, an original
+  iPhone / iPhone 3G). Troubleshooting: `launchctl list | grep tempod`, `cat /var/tmp/tempod.log`.
 * Album art on a car's Bluetooth screen (AVRCP cover art) is not something iOS 9 supports for third-party players.
+* The interface is portrait only.
 
 ## Building from source
 
 See [DEVELOPMENT.md](DEVELOPMENT.md). The short version: it uses Theos with the iOS 4.3 SDK, and the repo carries its own
-ARMv6/ARMv7 Mach-O linker and code signer (`tools/ios4ld.py`) because no iOS toolchain is needed.
+ARMv6/ARMv7 Mach-O linker and code signer (`tools/ios4ld.py`) because no iOS toolchain is needed. The arm64 slice is built
+with a modern SDK (theos/sdks `iPhoneOS15.6.sdk`), LLVM's `ld64.lld` and Procursus `ldid`.
 
 ```sh
 export THEOS=~/theos
-tools/package.sh             # universal .deb for every iPod touch in packages/
+tools/package.sh             # universal .deb (32-bit + 64-bit) in packages/
 tools/package.sh armv6       # iPod touch 2G only
 tools/package.sh armv7       # iPod touch 3G / 4G / 5G only
+tools/package.sh arm64       # 64-bit devices only (rootful jailbreaks)
+tools/package.sh rootless    # the same, for rootless jailbreaks (Dopamine)
+tools/package.sh ipa         # the same, as an .ipa for TrollStore (no jailbreak needed)
 ```
 
 ## Credits and licenses

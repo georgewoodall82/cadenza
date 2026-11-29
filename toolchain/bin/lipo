@@ -27,9 +27,9 @@ slices = []
 for f in inputs:
     d = open(f, "rb").read()
     magic, cpu, sub = struct.unpack("<Iii", d[:12])
-    if magic != 0xFEEDFACE:
-        sys.exit("lipo: %s is not a thin 32-bit Mach-O" % f)
+    if magic not in (0xFEEDFACE, 0xFEEDFACF):
+        sys.exit("lipo: %s is not a thin Mach-O" % f)
     slices.append((cpu, sub & 0xFFFFFF, d))
-slices.sort(key=lambda s: s[1])          # armv6 first, then armv7
+slices.sort(key=lambda s: (s[0], s[1]))  # armv6, armv7, then arm64
 open(out, "wb").write(ios4ld.make_fat(slices))
 os.chmod(out, 0o755)

@@ -1,10 +1,10 @@
 #!/bin/sh
-# Installs Cadenza on a jailbroken iPod touch over SSH (macOS / Linux / WSL).
+# Installs Cadenza on a jailbroken iPhone or iPod touch (rootful jailbreak) over SSH (macOS / Linux / WSL).
 #
-#   ./install.sh <device-ip>            picks the right build for your iPod, downloads it and installs it
+#   ./install.sh <device-ip>            picks the right build for your device, downloads it and installs it
 #   ./install.sh <device-ip> file.deb   installs a .deb you already have
 #
-# Needs: OpenSSH on the device (Cydia: "OpenSSH"), the iPod on the same Wi-Fi.
+# Needs: OpenSSH on the device (Cydia: "OpenSSH"), the device on the same Wi-Fi.
 # ssh asks for the device password (the default on a fresh jailbreak is "alpine"; this script never sees it).
 set -e
 
@@ -12,8 +12,8 @@ REPO="georgewoodall82/cadenza"
 IP="$1"
 DEB="$2"
 if [ -z "$IP" ]; then
-    echo "usage: $0 <ipod-ip-address> [file.deb]" >&2
-    echo "  find the address on the iPod: Settings > Wi-Fi > (i) next to your network" >&2
+    echo "usage: $0 <device-ip-address> [file.deb]" >&2
+    echo "  find the address on the device: Settings > Wi-Fi > (i) next to your network" >&2
     exit 2
 fi
 

@@ -1,28 +1,78 @@
 #!/usr/bin/env python3
-"""Minimal ldid stand-in: `ldid -S[entitlements.xml] file` -> ad-hoc signature."""
-import os, re, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "tools"))
+"""ldid stand-in: `ldid -S[entitlements.xml] file` -> ad-hoc signature.
+
+  * armv6 / armv7 slices are signed by tools/ios4ld.py (plain SHA-1 ad-hoc signature, the format iOS 4 - 9 expect;
+    entitlements only go into the armv7 slices, see AGENTS.md).
+  * arm64 slices are signed by the real ldid (Procursus ldid >= 2.1.5: SHA-1 + SHA-256 code directories and DER
+    entitlements, which iOS 12+ wants). It is found via $LDID_REAL, or as `ldid-procursus` on PATH
+    (deliberately not named `ldid`: Theos would then use it for every slice); see DEVELOPMENT.md for how to build it.
+"""
+import os, re, shutil, struct, subprocess, sys, tempfile
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import ios4ld
 
-ents = None
+CPU_TYPE_ARM64 = 0x0100000C
+
+
+def real_ldid():
+    p = os.environ.get("LDID_REAL")
+    if p:
+        return p
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        c = os.path.join(d, "ldid-procursus")
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    sys.exit("ldid: the arm64 slice needs the real ldid (Procursus ldid 2.1.5+) as `ldid-procursus` on PATH "
+             "or in $LDID_REAL (see DEVELOPMENT.md)")
+
+
+def sign_arm64(blob, ents_path, ident):
+    with tempfile.TemporaryDirectory() as td:
+        f = os.path.join(td, ident)
+        open(f, "wb").write(blob)
+        flag = "-S" + ents_path if ents_path else "-S"
+        r = subprocess.run([real_ldid(), flag, f], stderr=subprocess.PIPE, stdout=subprocess.PIPE)
+        if r.returncode:
+            sys.exit("ldid (arm64): " + r.stderr.decode(errors="replace"))
+        return open(f, "rb").read()
+
+
+ents_path = None
 files = []
 sign = False
 for a in sys.argv[1:]:
     if a.startswith("-S"):
         sign = True
         if len(a) > 2:
-            ents = open(a[2:], "rb").read()
+            ents_path = a[2:]
     elif a.startswith("-"):
         pass
     else:
         files.append(a)
 if not sign:
     sys.exit(0)
+ents = open(ents_path, "rb").read() if ents_path else None
 for f in files:
     try:
         name = re.sub(r'\.[0-9a-f]{8}\.unsigned$', '', os.path.basename(f))
-        # Entitlements only go into the armv7 slices (they matter on iOS 5-9 to keep the sandbox off);
-        # the armv6 slice (iOS 4, iPod touch 2G) stays a plain ad-hoc signature.
-        ios4ld.sign_in_place(f, ident=name, entitlements=ents, ents_subtypes=(ios4ld.CPU_SUBTYPE_V7,))
+        d = open(f, "rb").read()
+        sl = ios4ld.fat_slices(d)
+        if sl is None:
+            magic, cpu = struct.unpack("<Ii", d[:8])
+            if cpu == CPU_TYPE_ARM64:
+                open(f, "wb").write(sign_arm64(d, ents_path, name))
+            else:
+                ios4ld.sign_in_place(f, ident=name, entitlements=ents, ents_subtypes=(ios4ld.CPU_SUBTYPE_V7,))
+            continue
+        out = []
+        for ct, st, off, size, al in sl:
+            blob = d[off:off + size]
+            if ct == CPU_TYPE_ARM64:
+                out.append((ct, st, sign_arm64(blob, ents_path, name)))
+            else:
+                use = ents if st == ios4ld.CPU_SUBTYPE_V7 else None
+                out.append((ct, st, ios4ld._sign_thin(blob, name, use)))
+        open(f, "wb").write(ios4ld.make_fat(out))
     except ios4ld.LinkError as e:
         sys.exit("ldid: %s" % e)

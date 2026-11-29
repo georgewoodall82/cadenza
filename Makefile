@@ -1,14 +1,15 @@
-# Cadenza (internal name: Tempo) - a local-music player for the iPod touch 2G - 5G (iOS 4.2.1 - 9.3.5)
+# Cadenza (internal name: Tempo) - a local-music player for the iPod touch 2G - 7G and iPhones (iOS 4.2.1 - 15)
 #
 # Built with Theos. This machine has no iOS linker, so the toolchain/bin shims
-# route compiling to the host clang and linking/signing to tools/ios4ld.py.
+# route compiling to the host clang and armv6/armv7 linking/signing to tools/ios4ld.py.
+# The arm64 slice uses a modern SDK (theos/sdks iPhoneOS15.6.sdk), ld64.lld and Procursus ldid (see DEVELOPMENT.md).
 # On a machine with a real Theos iOS toolchain, delete the SDKBINPATH line.
 
 export THEOS ?= $(HOME)/theos
 SDKBINPATH = $(CURDIR)/toolchain/bin
 export IOS4_SDK = $(THEOS)/sdks/iPhoneOS4.3.sdk
 
-ARCHS = armv6 armv7
+ARCHS = armv6 armv7 arm64
 TARGET = iphone:clang:4.3:4.0
 THEOS_PACKAGE_SCHEME =
 FINALPACKAGE = 1

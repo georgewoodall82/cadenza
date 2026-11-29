@@ -332,8 +332,8 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     [search.field resignFirstResponder];
     TPTrack *t = [self trackAtIndexPath:ip];
     NSArray *list = filtered ? filtered : [TPLibrary shared].tracks;
-    int idx = (int)[list indexOfObjectIdenticalTo:t];
-    if (idx == NSNotFound) idx = 0;
+    NSUInteger found = [list indexOfObjectIdenticalTo:t];       // NSNotFound is not an int on 64-bit
+    int idx = found == NSNotFound ? 0 : (int)found;
     [[TPPlayer shared] playTracks:list startIndex:idx];
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
@@ -1098,8 +1098,8 @@ static NSString *TPDecadeLabel(int year) {
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     TPTrack *t = [self trackAtIndexPath:ip];
-    int idx = (int)[album.tracks indexOfObjectIdenticalTo:t];
-    if (idx == NSNotFound) idx = 0;
+    NSUInteger found = [album.tracks indexOfObjectIdenticalTo:t];
+    int idx = found == NSNotFound ? 0 : (int)found;
     [[TPPlayer shared] playTracks:album.tracks startIndex:idx];
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
@@ -1414,7 +1414,7 @@ static NSString *TPSizeString(unsigned long long b) {
     [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
                         right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
     [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.3.1"]];
+    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.4.1"]];
     [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, Opus, FLAC"]];
 }
 

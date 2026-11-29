@@ -1,8 +1,8 @@
 Package: com.ios4music.tempo
 Name: Cadenza
-Version: 1.3.1
+Version: 1.4.1
 Architecture: iphoneos-arm
-Description: Fast, beautiful music player for the iPod touch 2G-5G. Gapless, Opus, FLAC, MP3.
+Description: Fast, beautiful, gapless music player for iPhone and iPod touch (iOS 4.2.1 - 17). Opus, FLAC, MP3.
 Maintainer: georgewoodall82
 Author: georgewoodall82
 Homepage: https://github.com/georgewoodall82/cadenza

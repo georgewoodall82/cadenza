@@ -5,6 +5,13 @@
 #import "TPArtistImages.h"
 #import <QuartzCore/QuartzCore.h>
 
+UIEdgeInsets TPWindowSafeInsets(UIWindow *window) {
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 110000
+    if (window && [window respondsToSelector:@selector(safeAreaInsets)]) return window.safeAreaInsets;
+#endif
+    return UIEdgeInsetsZero;
+}
+
 static UIFont *sFTitle, *sFSub, *sFRight, *sFNum, *sFGridTitle, *sFGridSub;
 
 static void TPInitFonts(void) {
@@ -1287,10 +1294,14 @@ static const CGFloat kSheetRow = 52.0f;
     self.frame = host.bounds;
     [host addSubview:self];
     CGFloat H = self.bounds.size.height;
+    UIWindow *win = [host isKindOfClass:[UIWindow class]] ? (UIWindow *)host : host.window;
+    CGFloat home = TPWindowSafeInsets(win).bottom;      // keeps Cancel above the home indicator
+    CGRect pf = panel.frame;
+    pf.size.height += home;                       // the panel colour fills the strip under Cancel
+    panel.frame = pf;
     [UIView beginAnimations:nil context:NULL];
     [UIView setAnimationDuration:0.22];
     self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55f];
-    CGRect pf = panel.frame;
     pf.origin.y = H - pf.size.height;
     panel.frame = pf;
     [UIView commitAnimations];

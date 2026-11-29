@@ -2,14 +2,37 @@
 """
 clang driver shim for Theos on a Linux host that has no iOS toolchain.
 
-  * compile steps (-c/-S/-E) go to the host clang, retargeted to armv6/armv7-apple-ios (ARM mode only)
-  * link steps go to tools/ios4ld.py (our small Mach-O linker + ad-hoc signer)
+  * armv6 / armv7 (iOS 4 - 9, 32 bit):
+      compile steps (-c/-S/-E) go to the host clang, retargeted to armv6/armv7-apple-ios (ARM mode only)
+      link steps go to tools/ios4ld.py (our small Mach-O linker + ad-hoc signer)
+  * arm64 (iPod touch 6/7, iPhone 5s and later; iOS 7 - 15): the 4.3 SDK has no arm64 at all, so this slice is
+      compiled against a modern SDK (IOS_MODERN_SDK, default: newest of theos/sdks iPhoneOS15.6/14.5/..) and linked
+      with the real ld64.lld (Fedora: `dnf install lld`). Signing is done by tools in toolchain/bin/ldid.
 """
 import os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 LINKER = os.path.join(HERE, "..", "..", "tools", "ios4ld.py")
 REAL_CLANG = os.environ.get("IOS4_HOST_CLANG", "/usr/bin/clang")
+LLD = os.environ.get("IOS4_LLD", "ld64.lld")
+ARM64_MIN = (7, 0)                  # first iOS with 64-bit apps
+ARM64_SDK_VERSION = os.environ.get("IOS4_ARM64_SDKVER", "4.3")   # what the binary claims it was linked against, same as the 32-bit slices
+
+def modern_sdk():
+    p = os.environ.get("IOS_MODERN_SDK")
+    if p and os.path.isdir(p):
+        return p
+    theos = os.environ.get("THEOS", os.path.expanduser("~/theos"))
+    for v in ("15.6", "14.5", "13.7", "16.5", "12.4"):
+        c = os.path.join(theos, "sdks", "iPhoneOS%s.sdk" % v)
+        if os.path.isdir(c):
+            return c
+    sys.exit("ios4 clang shim: arm64 needs a modern iOS SDK: clone https://github.com/theos/sdks (sparse, iPhoneOS15.6.sdk) "
+             "into $THEOS/sdks or set IOS_MODERN_SDK")
+
+def version_at_least(v, floor):
+    parts = [int(x) for x in v.split(".")[:2]] + [0]
+    return tuple(parts[:2]) >= floor
 
 def main(argv):
     if "--version" in argv or "-dumpversion" in argv:
@@ -25,7 +48,7 @@ def main(argv):
         if a == "-arch":
             arch = argv[i + 1]; i += 2; continue
         if a == "-isysroot":
-            sysroot = argv[i + 1]; rest += [a, argv[i + 1]]; i += 2; continue
+            sysroot = argv[i + 1]; i += 2; continue
         if a == "-target":
             target = argv[i + 1]; i += 2; continue
         m = re.match(r"-miphoneos-version-min=(.*)", a)
@@ -36,11 +59,24 @@ def main(argv):
         m = re.match(r"[a-z0-9]+-apple-ios([0-9.]+)", target)
         if m:
             minver = m.group(1)
-    if arch not in ("armv6", "armv7"):
-        sys.exit("ios4 clang shim: only armv6 and armv7 are supported here (got %s)" % arch)
+    if arch not in ("armv6", "armv7", "arm64"):
+        sys.exit("ios4 clang shim: only armv6, armv7 and arm64 are supported here (got %s)" % arch)
+    if arch == "arm64":
+        old = sysroot
+        sysroot = modern_sdk()
+        if old:       # Theos adds -F<old sdk>/PrivateFrameworks, whose stub frameworks would shadow the modern SDK's
+            rest = [a for a in rest if not (a.startswith("-F") and a[2:].startswith(old))]
+        if not version_at_least(minver, ARM64_MIN):
+            minver = "%d.%d" % ARM64_MIN
+    if sysroot:
+        rest = ["-isysroot", sysroot] + rest
 
     compiling = any(a in ("-c", "-S", "-E", "-fsyntax-only") for a in rest)
     if compiling:
+        if arch == "arm64":
+            cmd = [REAL_CLANG, "-target", "arm64-apple-ios%s" % minver, "-fno-stack-protector",
+                   "-Wno-deprecated-declarations", "-Wno-unknown-warning-option", "-Wno-implicit-enum-enum-cast"]
+            os.execv(REAL_CLANG, cmd + rest)
         cmd = [REAL_CLANG, "-target", "%s-apple-ios%s" % (arch, minver), "-marm",
                "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0",
                "-fobjc-runtime=ios-%s" % minver,
@@ -59,6 +95,8 @@ def main(argv):
         a = rest[j]
         if a == "-o":
             out = rest[j + 1]; j += 2; continue
+        if a == "-isysroot":
+            j += 2; continue
         if a in ("-lroot", "-lroot_oldabi", "-lroot_newabi"):   # Theos libroot: rootless helper, not needed on iOS 4
             j += 1; continue
         if a == "-weak_framework":
@@ -71,6 +109,14 @@ def main(argv):
                 or a.startswith("-O") or a.startswith("-g") or a in ("-dynamiclib", "-bundle", "-shared"):
             j += 1; continue
         link.append(a); j += 1
+    if arch == "arm64":
+        # objects, -framework X and -lfoo go through; everything else the 32-bit path ignores is dropped above
+        cmd = [LLD, "-arch", "arm64", "-platform_version", "ios", "%d.%d" % ARM64_MIN, ARM64_SDK_VERSION,
+               "-syslibroot", sysroot, "-o", out] + link + ["-lSystem", "-lobjc"]
+        try:
+            sys.exit(subprocess.call(cmd))
+        except FileNotFoundError:
+            sys.exit("ios4 clang shim: %s not found (Fedora: sudo dnf install lld)" % LLD)
     cmd = [sys.executable, LINKER, "-syslibroot", sysroot or os.environ.get("IOS4_SDK", ""), "-min", minver, "-arch", arch, "-o", out] + link
     sys.exit(subprocess.call(cmd))
 

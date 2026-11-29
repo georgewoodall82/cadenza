@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Generates Resources/Icon*.png and Default*.png (3.5-inch, Retina, 4-inch) (Apple-Music-style rounded, prerendered icon). Needs PIL."""
+"""Generates Resources/Icon*.png and the launch images Default*.png (Apple-Music-style rounded, prerendered icon). Needs PIL.
+Launch images exist for every iPhone screen size (3.5-inch ... Dynamic Island); Resources/Info.plist lists them in UILaunchImages.
+iOS gives an app that does not know a screen size a zoomed / letterboxed picture of it, so each size needs its own file."""
 from PIL import Image, ImageDraw
 import math, os
 S = 2048
@@ -46,3 +48,17 @@ def splash(w, h):
 splash(320, 480).save(os.path.join(out, 'Default.png'))
 splash(640, 960).save(os.path.join(out, 'Default@2x.png'))
 splash(640, 1136).save(os.path.join(out, 'Default-568h@2x.png'))   # 4-inch screens (iPod touch 5)
+
+# Every other iPhone screen (portrait): (name, pixel width, pixel height). Resources/Info.plist UILaunchImages must list the same.
+for name, w, h in (
+        ('Default-667h@2x', 750, 1334),     # 375x667   iPhone 6 / 6s / 7 / 8 / SE 2 / SE 3
+        ('Default-736h@3x', 1242, 2208),    # 414x736   iPhone 6 / 6s / 7 / 8 Plus
+        ('Default-812h@3x', 1125, 2436),    # 375x812   iPhone X / XS / 11 Pro / 13 mini
+        ('Default-780h@3x', 1080, 2340),    # 360x780   iPhone 12 mini
+        ('Default-844h@3x', 1170, 2532),    # 390x844   iPhone 12 / 12 Pro / 13 / 13 Pro / 14
+        ('Default-852h@3x', 1179, 2556),    # 393x852   iPhone 14 Pro / 15 / 15 Pro
+        ('Default-896h@2x', 828, 1792),     # 414x896   iPhone XR / 11
+        ('Default-896h@3x', 1242, 2688),    # 414x896   iPhone XS Max / 11 Pro Max
+        ('Default-926h@3x', 1284, 2778),    # 428x926   iPhone 12 Pro Max / 13 Pro Max / 14 Plus
+        ('Default-932h@3x', 1290, 2796)):   # 430x932   iPhone 14 Pro Max / 15 Plus / 15 Pro Max
+    splash(w, h).save(os.path.join(out, name + '.png'))

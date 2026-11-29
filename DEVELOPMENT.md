@@ -1,7 +1,8 @@
 # Development notes: Cadenza (internal code name: Tempo)
 
-Local-music player for **jailbroken iPod touch 2G / 3G / 4G / 5G** (iOS 4.2.1 - 9.3.5). The slowest target (2G, ARMv6,
-iOS 4.2.1) drives every design decision; ARMv7 devices get an armv7 slice of the same code.
+Local-music player for **jailbroken iPod touch 2G - 7G and iPhones** (iOS 4.2.1 - 15). The slowest target (2G, ARMv6,
+iOS 4.2.1) drives every design decision; ARMv7 devices get an armv7 slice and 64-bit devices (iPod touch 6G/7G, iPhone 5s+,
+SE 1st gen) an arm64 slice of the same code.
 Objective-C, built with Theos on Linux. Plays MP3 (ExtAudioFile), Ogg Opus (libopus) and FLAC (dr_flac), all through one AudioQueue engine.
 See `README.md` for the user-facing description.
 The app is called Cadenza; the bundle id (`com.ios4music.tempo`), the `Tempo` executable, `Tempo.app`, the `TP` class prefix
@@ -11,13 +12,15 @@ and the `tempod` service keep the original code name so that existing installs u
 
 ```sh
 export THEOS=~/theos
-make                     # both slices (ARCHS = armv6 armv7) -> .theos/obj/Tempo.app/Tempo (fat) + .theos/obj/tempod
+make                     # all slices (ARCHS = armv6 armv7 arm64) -> .theos/obj/Tempo.app/Tempo (fat) + .theos/obj/tempod
 make ARCHS=armv7         # one slice only (command line overrides the Makefile)
 make clean
-tools/package.sh         # universal .deb (armv6+armv7), no fakeroot needed (use this in sandboxes/CI)
+tools/package.sh         # universal .deb (armv6+armv7+arm64), no fakeroot needed (use this in sandboxes/CI)
 tools/package.sh armv6   # iPod touch 2G only, with the tempod service
 tools/package.sh armv7   # iPod touch 3G/4G/5G only, no tempod
-python3 tools/verify_binary.py <binary> [armv6,armv7]   # slices + code-signature page hashes (package.sh runs it)
+tools/package.sh arm64   # iPod touch 6G/7G + 64-bit iPhones only, no tempod
+tools/package.sh rootless # same arm64 build as a rootless (/var/jb, iphoneos-arm64) package for Dopamine
+python3 tools/verify_binary.py <binary> [armv6,armv7,arm64]   # slices + code-signature page hashes (package.sh runs it)
 ```
 `make package` also works where libfakeroot does, but only for whatever `ARCHS` is set; `tools/package.sh` wipes `.theos`
 first (a stale lipo'd file from another variant must never be reused) and is the reference way to produce packages.
@@ -57,7 +60,28 @@ Gotchas already hit:
   `sdiv`/`udiv` must never show up (division goes through `___udivsi3` in libgcc). System dylibs are Thumb-2 on armv7:
   calls go through ARM stubs `ldr pc,[ip]`, which interwork fine because dyld sets bit 0 in bound addresses.
 - `libfakeroot: connect: Permission denied` in the sandbox is environmental; use `tools/package.sh`.
-- If a real Theos iOS toolchain is installed later, delete the `SDKBINPATH` line in the Makefile.
+- If a real Theos iOS toolchain is installed later, delete the `SDKBINPATH` line in the Makefile (the arm64 slice already
+  uses real tools, see below).
+
+### The arm64 slice (iPod touch 6G/7G, iPhone 5s and later; iOS 7 - 15) uses real tools
+
+The 4.3 SDK has no arm64 at all and `ios4ld.py` is 32-bit only, so for `-arch arm64` the `toolchain/bin` shims switch to:
+
+- **Compile**: host clang, `-target arm64-apple-ios7.0`, against a *modern* SDK (`IOS_MODERN_SDK`, default the first of
+  `$THEOS/sdks/iPhoneOS15.6.sdk`, 14.5, 13.7, ...). Get one with
+  `git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks && git -C sdks sparse-checkout set iPhoneOS15.6.sdk`
+  and move the folder into `$THEOS/sdks/`. The source compiles unchanged against iOS 15 headers (this gives the right
+  64-bit ABI: `BOOL` is `bool`, NSInteger enums). The shim drops Theos' `-F<4.3 sdk>/PrivateFrameworks` for arm64.
+- **Link**: LLVM's `ld64.lld` (`sudo dnf install lld`), `-platform_version ios 7.0 4.3` (the binary claims SDK 4.3 like the
+  32-bit slices, so UIKit keeps its pre-iOS-7 behaviour: opaque status bar, `applicationFrame` layout; override with
+  `IOS4_ARM64_SDKVER`). PIE, `LC_MAIN`, two-level namespace against the SDK's `.tbd` stubs, so a symbol missing on iOS 15
+  is a *link* error here. (Linking is not proof the symbol exists on iOS 7 - 14.)
+- **Sign**: Procursus `ldid` 2.1.5 (SHA-1 + SHA-256 code directories, DER entitlements, which iOS 12+ expects). It must be
+  installed as **`ldid-procursus`** on PATH (or `$LDID_REAL`), *not* as `ldid`, because Theos prefers a PATH `ldid` over the
+  shim and would then re-sign the armv6/armv7 slices with it too. Build: `git clone --recursive
+  https://github.com/ProcursusTeam/ldid && make` (needs `libplist-devel`, `openssl-devel`). `toolchain/bin/ldid` signs
+  armv6/armv7 slices itself and hands only the arm64 slice to it. `lipo` builds the fat file as before.
+
 
 ## Layout
 
@@ -90,7 +114,8 @@ daemon/main.m        tempod, the background player service (core + IPC server, n
 third_party/opus/    libopus 1.6, decoder-only subset, fixed-point (config.h is hand written). BSD, keep COPYING.
 third_party/dr_flac/ dr_flac.h single header (mackron/dr_libs, public domain / MIT-0; was 0.13.5 "TBD" head when vendored).
                      Built only from src/tp_flac.c with DR_FLAC_NO_OGG/_NO_WCHAR/_NO_SIMD (no NEON paths: ARM mode, armv6 too).
-Resources/           Info.plist, icons + launch images (tools/make_icons.py, PIL): 320x480, @2x, and 4-inch -568h@2x
+Resources/           Info.plist, icons + launch images (tools/make_icons.py, PIL): one per iPhone screen size, listed in
+                     Info.plist UILaunchImages (without one for its size iOS runs the app zoomed / letterboxed)
 entitlements.plist   armv7-only entitlements (see ldid above); kept out of Resources/ so it is not bundled
 layout/DEBIAN/       postinst (music folder, per-device service enable/remove, uicache), prerm
 ```
