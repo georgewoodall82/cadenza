@@ -114,7 +114,7 @@ static const TPThemeDef kThemes[] = {
         "frutigeraero", "Frutiger Aero",
         UIStatusBarStyleDefault, UIScrollViewIndicatorStyleBlack, UIKeyboardAppearanceDefault,
         0.45f, 0.55f,  0.50f, 0.50f,
-        TPGlossButtons | TPGlossBars | TPGlossTracks | TPGlossOrbs, 13.0f,
+        TPGlossButtons | TPGlossBars | TPGlossTracks | TPGlossOrbs | TPGlossCovers | TPGlossHeaders, 13.0f,
         {
             [TPCBackground]       = RGB(240, 247, 253),
             [TPCSurface]          = RGB(219, 235, 249),

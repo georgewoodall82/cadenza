@@ -53,6 +53,7 @@ extern NSString *const TPArtistListImageDidLoadNotification; // userInfo: name; 
 - (void)removePictureForArtist:(NSString *)name;
 
 - (void)purgeMemory;
+- (void)themeChanged;      // drops the baked list circles (they carry the theme's cover gloss)
 - (void)clearDownloaded;                    // keeps the user's own pictures
 - (unsigned long long)downloadedSize;
 @end

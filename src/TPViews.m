@@ -110,8 +110,12 @@ static void TPStyleAccentButton(UIButton *b) {
             CGContextFillRect(c, b);
         }
     } else {
-        [(highlighted ? [TPTheme surfaceHighlight] : [TPTheme background]) setFill];
-        CGContextFillRect(c, b);
+        if (highlighted && [TPTheme glossHeaders]) {
+            [[TPTheme selectionSize:b.size] drawAtPoint:CGPointZero];
+        } else {
+            [(highlighted ? [TPTheme surfaceHighlight] : [TPTheme background]) setFill];
+            CGContextFillRect(c, b);
+        }
     }
 
     CGFloat x = 14;
@@ -260,6 +264,7 @@ static void TPStyleAccentButton(UIButton *b) {
     CGContextSetInterpolationQuality(c, kCGInterpolationHigh);   // one good downscale here, none while scrolling
     [art drawInRect:ar];
     CGContextRestoreGState(c);
+    if ([TPTheme glossCovers]) [TPTheme drawCoverGlossInRect:ar radius:6 circle:NO];
     [[TPTheme textPrimary] set];
     [title drawInRect:CGRectMake(0, side + 6, side, 17) withFont:sFGridTitle lineBreakMode:UILineBreakModeTailTruncation];
     [[TPTheme textSecondary] set];
@@ -412,12 +417,14 @@ static void TPStyleAccentButton(UIButton *b) {
 
 - (id)initWithTitle:(NSString *)t width:(CGFloat)w {
     if ((self = [super initWithFrame:CGRectMake(0, 0, w, 62)])) {
-        self.backgroundColor = [TPTheme background];
+        BOOL band = [TPTheme glossHeaders];      // sky-blue glass behind the title: labels must be see-through then
+        UIColor *lbg = band ? [UIColor clearColor] : [TPTheme background];
+        self.backgroundColor = band ? [UIColor colorWithPatternImage:[TPTheme bandHeight:62]] : [TPTheme background];
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 8, w - 28, 38)];
         titleLabel.font = [TPTheme boldFont:32];
         titleLabel.textColor = [TPTheme textPrimary];
-        titleLabel.backgroundColor = [TPTheme background];
+        titleLabel.backgroundColor = lbg;
         titleLabel.text = t;
         titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [self addSubview:titleLabel];
@@ -426,7 +433,7 @@ static void TPStyleAccentButton(UIButton *b) {
         subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 44, w - 30, 16)];
         subtitleLabel.font = [TPTheme font:13];
         subtitleLabel.textColor = [TPTheme textSecondary];
-        subtitleLabel.backgroundColor = [TPTheme background];
+        subtitleLabel.backgroundColor = lbg;
         subtitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [self addSubview:subtitleLabel];
         [subtitleLabel release];
@@ -441,6 +448,7 @@ static void TPStyleAccentButton(UIButton *b) {
         [actionButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
         actionButton.imageEdgeInsets = UIEdgeInsetsMake(0, -6, 0, 0);
         TPStyleAccentButton(actionButton);
+        actionButton.showsTouchWhenHighlighted = ![TPTheme glossButtons];
         actionButton.hidden = YES;
         [self addSubview:actionButton];
         [actionButton release];
@@ -467,8 +475,16 @@ static void TPStyleAccentButton(UIButton *b) {
         self.backgroundColor = [TPTheme background];
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         UIView *bg = [[UIView alloc] initWithFrame:CGRectMake(12, 6, w - 24, 34)];
-        bg.backgroundColor = [TPTheme surface];
-        bg.layer.cornerRadius = 10;
+        if ([TPTheme glossHeaders]) {
+            // capsule: inset glass with a thin blue outline
+            bg.backgroundColor = [UIColor colorWithPatternImage:[TPTheme fieldStripHeight:34]];
+            bg.layer.cornerRadius = 17;
+            bg.layer.borderWidth = 1;
+            bg.layer.borderColor = [[[TPTheme accent] colorWithAlphaComponent:0.45f] CGColor];
+        } else {
+            bg.backgroundColor = [TPTheme surface];
+            bg.layer.cornerRadius = 10;
+        }
         bg.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [self addSubview:bg];
         [bg release];
@@ -492,6 +508,30 @@ static void TPStyleAccentButton(UIButton *b) {
     }
     return self;
 }
+@end
+
+#pragma mark - Scroll views
+
+void TPMakeResponsive(UIScrollView *sv) {
+    sv.delaysContentTouches = NO;
+    for (UIView *sub in sv.subviews)
+        if ([sub isKindOfClass:[UIScrollView class]]) ((UIScrollView *)sub).delaysContentTouches = NO;
+}
+
+@implementation TPTouchTableView
+- (id)initWithFrame:(CGRect)f style:(UITableViewStyle)st {
+    if ((self = [super initWithFrame:f style:st])) TPMakeResponsive(self);
+    return self;
+}
+- (void)didMoveToWindow { [super didMoveToWindow]; TPMakeResponsive(self); }       // iOS 7+ adds its inner scroll view late
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view { return YES; }            // a drag starting on a button still scrolls
+@end
+@implementation TPTouchScrollView
+- (id)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) self.delaysContentTouches = NO;
+    return self;
+}
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view { return YES; }
 @end
 
 #pragma mark - Progress bar
@@ -584,7 +624,9 @@ static void TPStyleAccentButton(UIButton *b) {
 @synthesize backButton, titleLabel;
 - (id)initWithWidth:(CGFloat)w backTitle:(NSString *)bt {
     if ((self = [super initWithFrame:CGRectMake(0, 0, w, 44)])) {
-        self.backgroundColor = [TPTheme background];
+        BOOL glass = [TPTheme glossHeaders];
+        self.backgroundColor = glass ? [UIColor colorWithPatternImage:[TPTheme glassBarSize:CGSizeMake(4, 44) color:[TPTheme tabBar]]]
+                                     : [TPTheme background];
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         backButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
         backButton.frame = CGRectMake(0, 0, 200, 44);
@@ -607,7 +649,7 @@ static void TPStyleAccentButton(UIButton *b) {
         titleLabel.textAlignment = UITextAlignmentCenter;
         titleLabel.font = [TPTheme boldFont:17];
         titleLabel.textColor = [TPTheme textPrimary];
-        titleLabel.backgroundColor = [TPTheme background];
+        titleLabel.backgroundColor = glass ? [UIColor clearColor] : [TPTheme background];
         titleLabel.hidden = YES;
         [self addSubview:titleLabel];
         [titleLabel release];
@@ -809,7 +851,10 @@ static void TPStyleAccentButton(UIButton *b) {
         nextButton.frame = CGRectMake(w - 52, 8, 44, 42);
         nextButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
         nextButton.showsTouchWhenHighlighted = YES;
-        [nextButton setImage:[TPTheme icon:TPIconNext size:26 color:[TPTheme textPrimary]] forState:UIControlStateNormal];
+        if ([TPTheme glossOrbs])
+            [nextButton setImage:[TPTheme orbIcon:TPIconNext diameter:32 iconSize:18 silver:YES] forState:UIControlStateNormal];
+        else
+            [nextButton setImage:[TPTheme icon:TPIconNext size:26 color:[TPTheme textPrimary]] forState:UIControlStateNormal];
         [nextButton addTarget:self action:@selector(nextTapped) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:nextButton];
         [nextButton release];
@@ -862,11 +907,19 @@ static void TPStyleAccentButton(UIButton *b) {
 - (void)drawRect:(CGRect)rect {
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGRect b = self.bounds;
-    if ([TPTheme glossBars]) {
-        [[TPTheme glassBarSize:b.size color:[TPTheme surface]] drawAtPoint:CGPointZero];
+    if (pressed && [TPTheme glossHeaders]) {
+        [[TPTheme selectionSize:b.size] drawAtPoint:CGPointZero];          // blue glass, like a pressed row
     } else {
-        [[TPTheme surface] setFill];
-        CGContextFillRect(c, b);
+        if ([TPTheme glossBars]) {
+            [[TPTheme glassBarSize:b.size color:[TPTheme surface]] drawAtPoint:CGPointZero];
+        } else {
+            [[TPTheme surface] setFill];
+            CGContextFillRect(c, b);
+        }
+        if (pressed) {
+            [[TPTheme pressedFill] setFill];
+            CGContextFillRect(c, b);
+        }
     }
     // progress strip
     [[TPTheme hairline] setFill];
@@ -880,6 +933,7 @@ static void TPStyleAccentButton(UIButton *b) {
     UIImage *img = t.albumRef ? [[TPArtworkStore shared] thumbForAlbum:t.albumRef] : nil;
     if (!img) img = [TPTheme placeholderArtOfSize:42];
     [TPTheme drawArt:img inRect:ar radius:4];
+    if ([TPTheme glossCovers]) [[TPTheme coverGlossSize:ar.size radius:4] drawAtPoint:ar.origin];
     CGFloat tw = b.size.width - 62 - 108;
     [[TPTheme textPrimary] set];
     [t.title drawInRect:CGRectMake(62, 11, tw, 20) withFont:sFTitle lineBreakMode:UILineBreakModeTailTruncation];
@@ -887,9 +941,24 @@ static void TPStyleAccentButton(UIButton *b) {
     [t.artist drawInRect:CGRectMake(62, 31, tw, 16) withFont:sFSub lineBreakMode:UILineBreakModeTailTruncation];
 }
 
+// The bar answers the moment a finger lands (the bar is not inside a scroll view, so nothing delays the touch); sliding
+// the finger off it, or the system taking the touch away, un-presses it.
+- (void)setPressed:(BOOL)p {
+    if (p == pressed) return;
+    pressed = p;
+    [self setNeedsDisplay];
+}
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event { [self setPressed:YES]; }
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    CGPoint p = [[touches anyObject] locationInView:self];
+    [self setPressed:CGRectContainsPoint(CGRectInset(self.bounds, -10, -10), p)];
+}
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event { [self setPressed:NO]; }
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
     CGPoint p = [[touches anyObject] locationInView:self];
-    if (CGRectContainsPoint(self.bounds, p) && target && openAction) [target performSelector:openAction];
+    BOOL hit = pressed && CGRectContainsPoint(self.bounds, p);
+    [self setPressed:NO];
+    if (hit && target && openAction) [target performSelector:openAction];
 }
 @end
 
@@ -925,9 +994,14 @@ static void TPStyleAccentButton(UIButton *b) {
     [[TPTheme background] setFill];
     CGContextFillRect(c, b);
     CGRect tr = [self trackRect];
-    TPAddRoundedRect(c, tr, 8);
-    [[TPTheme surface] setFill];
-    CGContextFillPath(c);
+    BOOL glass = [TPTheme glossHeaders];
+    if (glass) {
+        [[TPTheme glossImageSize:tr.size radius:tr.size.height / 2 color:[TPTheme surface] pressed:NO] drawAtPoint:tr.origin];
+    } else {
+        TPAddRoundedRect(c, tr, 8);
+        [[TPTheme surface] setFill];
+        CGContextFillPath(c);
+    }
     int n = (int)[titles count];
     if (n == 0) return;
     CGFloat sw = tr.size.width / n;
@@ -935,9 +1009,15 @@ static void TPStyleAccentButton(UIButton *b) {
     for (int i = 0; i < n; i++) {
         CGRect sr = CGRectMake(tr.origin.x + i * sw, tr.origin.y, sw, tr.size.height);
         if (i == selectedIndex) {
-            TPAddRoundedRect(c, CGRectInset(sr, 2, 2), 6);
-            [[TPTheme accent] setFill];
-            CGContextFillPath(c);
+            if (glass) {
+                CGRect ir = CGRectInset(sr, 2, 2);
+                [[TPTheme glossImageSize:ir.size radius:ir.size.height / 2 color:[TPTheme accent] pressed:NO]
+                    drawAtPoint:CGPointMake(floorf(ir.origin.x), floorf(ir.origin.y))];
+            } else {
+                TPAddRoundedRect(c, CGRectInset(sr, 2, 2), 6);
+                [[TPTheme accent] setFill];
+                CGContextFillPath(c);
+            }
             [[UIColor whiteColor] set];
         } else {
             [[TPTheme textSecondary] set];
@@ -1090,6 +1170,7 @@ static const CGFloat kArtistHeaderHeight = 274.0f;
         shuffleButton.layer.cornerRadius = 15;
         shuffleButton.titleLabel.font = [TPTheme boldFont:14];
         TPStyleAccentButton(shuffleButton);
+        shuffleButton.showsTouchWhenHighlighted = ![TPTheme glossButtons];
         [shuffleButton setTitle:@"Shuffle" forState:UIControlStateNormal];
         [shuffleButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [shuffleButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
@@ -1192,8 +1273,13 @@ static const CGFloat kSheetRow = 52.0f;
     b.titleLabel.font = bold ? [TPTheme boldFont:18] : [TPTheme font:18];
     [b setTitle:t forState:UIControlStateNormal];
     [b setTitleColor:col forState:UIControlStateNormal];
-    [b setBackgroundImage:nil forState:UIControlStateNormal];
-    b.showsTouchWhenHighlighted = YES;
+    if ([TPTheme glossHeaders]) {
+        [b setBackgroundImage:[TPTheme glassBarSize:CGSizeMake(w, kSheetRow) color:[TPTheme surface]] forState:UIControlStateNormal];
+        [b setBackgroundImage:[TPTheme glassBarSize:CGSizeMake(w, kSheetRow) color:[TPTheme surfaceHighlight]] forState:UIControlStateHighlighted];
+    } else {
+        [b setBackgroundImage:nil forState:UIControlStateNormal];
+        b.showsTouchWhenHighlighted = YES;
+    }
     return b;
 }
 

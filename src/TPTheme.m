@@ -109,6 +109,8 @@ static void TPVGradient(CGContextRef ctx, CGRect r, CGFloat r1, CGFloat g1, CGFl
 + (BOOL)glossBars { return (kThemes[sCurrent].gloss & TPGlossBars) != 0; }
 + (BOOL)glossTracks { return (kThemes[sCurrent].gloss & TPGlossTracks) != 0; }
 + (BOOL)glossOrbs { return (kThemes[sCurrent].gloss & TPGlossOrbs) != 0; }
++ (BOOL)glossCovers { return (kThemes[sCurrent].gloss & TPGlossCovers) != 0; }
++ (BOOL)glossHeaders { return (kThemes[sCurrent].gloss & TPGlossHeaders) != 0; }
 + (CGFloat)pillRadius { return kThemes[sCurrent].pillRadius; }
 
 // Glass button / orb: light-to-dark body, soft glow along the bottom, a bright gloss over the top half, a dark outline
@@ -209,15 +211,113 @@ static void TPVGradient(CGContextRef ctx, CGRect r, CGFloat r1, CGFloat g1, CGFl
 }
 
 + (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s {
-    NSString *key = [NSString stringWithFormat:@"orb%d-%.0f-%.0f-%d", (int)icon, d, s, sCurrent];
+    return [TPTheme orbIcon:icon diameter:d iconSize:s silver:NO];
+}
+
++ (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s silver:(BOOL)silver {
+    NSString *key = [NSString stringWithFormat:@"orb%d-%.0f-%.0f-%d-%d", (int)icon, d, s, silver, sCurrent];
     UIImage *img = [sGlossCache objectForKey:key];
     if (img) return img;
-    UIImage *orb = [TPTheme glossImageSize:CGSizeMake(d, d) radius:d / 2 color:[TPTheme accent] pressed:NO];
-    UIImage *glyph = [TPTheme icon:icon size:s color:[UIColor whiteColor]];
+    UIImage *orb = [TPTheme glossImageSize:CGSizeMake(d, d) radius:d / 2
+                                     color:(silver ? [TPTheme surfaceHighlight] : [TPTheme accent]) pressed:NO];
+    UIImage *glyph = [TPTheme icon:icon size:s color:(silver ? [TPTheme ink] : [UIColor whiteColor])];
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(d, d), NO, 0);
     [orb drawAtPoint:CGPointZero];
-    CGFloat nudge = (icon == TPIconPlay) ? s * 0.04f : 0;       // the triangle's weight sits left of its box
+    // Optical centring: a triangle's weight sits towards its base, so the box centre looks off. Play / next point right
+    // (weight on the left): push right; previous is the mirror image: push left.
+    CGFloat nudge = 0;
+    if (icon == TPIconPlay) nudge = s * 0.04f;
+    else if (icon == TPIconNext) nudge = s * 0.06f;
+    else if (icon == TPIconPrev) nudge = -s * 0.06f;
     [glyph drawAtPoint:CGPointMake((d - s) / 2 + nudge, (d - s) / 2)];
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+// Sky band behind page titles: glass blue at the top, a soft gloss, fading into the page colour.
++ (UIImage *)bandHeight:(CGFloat)h {
+    NSString *key = [NSString stringWithFormat:@"band-%.0f-%d", h, sCurrent];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, h), YES, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat t[4], b[4];
+    TPComps(TPCTabBar, t);
+    TPComps(TPCBackground, b);
+    TPVGradient(c, CGRectMake(0, 0, 4, h), t[0], t[1], t[2], 1, b[0], b[1], b[2], 1);
+    TPVGradient(c, CGRectMake(0, 0, 4, h * 0.55f), 1, 1, 1, 0.45f, 1, 1, 1, 0.0f);
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+// Inset field: a touch darker at the top, bright at the bottom.
++ (UIImage *)fieldStripHeight:(CGFloat)h {
+    NSString *key = [NSString stringWithFormat:@"field-%.0f-%d", h, sCurrent];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(4, h), YES, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat s[3], t[3], u[3];
+    TPRGBOf([TPTheme surface], s);
+    TPMix(s, 0.10f, 0.0f, t);
+    TPMix(s, 0.65f, 1.0f, u);
+    TPVGradient(c, CGRectMake(0, 0, 4, h), t[0], t[1], t[2], 1, u[0], u[1], u[2], 1);
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+// Pressed list row: accent glass over the page colour (opaque, so the row can still be drawn without blending).
++ (UIImage *)selectionSize:(CGSize)sz {
+    NSString *key = [NSString stringWithFormat:@"sel-%.0fx%.0f-%d", sz.width, sz.height, sCurrent];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIGraphicsBeginImageContextWithOptions(sz, YES, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat a[3], bg[4];
+    TPRGBOf([TPTheme accent], a);
+    TPComps(TPCBackground, bg);
+    CGContextSetRGBFillColor(c, bg[0], bg[1], bg[2], 1);
+    CGContextFillRect(c, CGRectMake(0, 0, sz.width, sz.height));
+    TPVGradient(c, CGRectMake(0, 0, sz.width, sz.height), a[0], a[1], a[2], 0.34f, a[0], a[1], a[2], 0.16f);
+    TPVGradient(c, CGRectMake(0, 0, sz.width, sz.height * 0.5f), 1, 1, 1, 0.40f, 1, 1, 1, 0.04f);
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+// Glass shine on a cover: a curved highlight over the upper part, a dark outline and a white line inside it.
++ (void)drawCoverGlossInRect:(CGRect)r radius:(CGFloat)rad circle:(BOOL)circle {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat w = r.size.width, h = r.size.height;
+    CGContextSaveGState(c);
+    if (circle) CGContextAddEllipseInRect(c, r); else TPAddRoundedRect(c, r, rad);
+    CGContextClip(c);
+    CGContextAddEllipseInRect(c, CGRectMake(r.origin.x - w * 0.25f, r.origin.y - h * 0.80f, w * 1.5f, h * 1.35f));
+    CGContextClip(c);
+    TPVGradient(c, CGRectMake(r.origin.x, r.origin.y, w, h * 0.56f), 1, 1, 1, 0.38f, 1, 1, 1, 0.04f);
+    CGContextRestoreGState(c);
+    CGContextSetLineWidth(c, 1);
+    CGContextSetRGBStrokeColor(c, 0, 0, 0, 0.30f);
+    if (circle) CGContextAddEllipseInRect(c, CGRectInset(r, 0.5f, 0.5f)); else TPAddRoundedRect(c, CGRectInset(r, 0.5f, 0.5f), rad);
+    CGContextStrokePath(c);
+    CGContextSetRGBStrokeColor(c, 1, 1, 1, 0.35f);
+    if (circle) CGContextAddEllipseInRect(c, CGRectInset(r, 1.5f, 1.5f)); else TPAddRoundedRect(c, CGRectInset(r, 1.5f, 1.5f), MAX(rad - 1, 0));
+    CGContextStrokePath(c);
+}
+
++ (UIImage *)coverGlossSize:(CGSize)sz radius:(CGFloat)rad {
+    NSString *key = [NSString stringWithFormat:@"shine-%.0fx%.0f-%.0f", sz.width, sz.height, rad];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 0);
+    [TPTheme drawCoverGlossInRect:CGRectMake(0, 0, sz.width, sz.height) radius:rad circle:NO];
     img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     if (img) [sGlossCache setObject:img forKey:key];
@@ -631,11 +731,14 @@ static void TPBoxLine(unsigned char *p, int n, int step, int r, unsigned char *t
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(pt, pt), NO, scale);
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGRect r = CGRectMake(0, 0, pt, pt);
+    CGContextSaveGState(c);
     if (circle) CGContextAddEllipseInRect(c, r);
     else TPAddRoundedRect(c, r, radius);
     CGContextClip(c);
     CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
     [art drawInRect:r];
+    CGContextRestoreGState(c);
+    if ([TPTheme glossCovers]) [TPTheme drawCoverGlossInRect:r radius:radius circle:circle];
     UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return out;

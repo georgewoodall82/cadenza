@@ -1,14 +1,14 @@
 Package: com.ios4music.tempo
-Version: 1.3.0
+Version: 1.3.1
 Architecture: iphoneos-arm
 Maintainer: georgewoodall82
-Installed-Size: 1968
+Installed-Size: 1996
 Depends: firmware (>= 4.0)
-Filename: debs/com.ios4music.tempo_1.3.0_iphoneos-arm.deb
-Size: 980678
-MD5sum: 4f87dabfac8e0e34fe5e622739993a3f
-SHA1: e84055907fa76b3c3206e02e6079a8961ded340d
-SHA256: 4a6b7efa9d5b6b4f727c26d8eba02f43ebf63ab74bae29414ae25c60b3fccb91
+Filename: debs/com.ios4music.tempo_1.3.1_iphoneos-arm.deb
+Size: 991354
+MD5sum: 9ae6156daa78b9cdda4008a4f93ade73
+SHA1: dc1a336c8cda0187ef27f60980e784be5213eec6
+SHA256: 365c291f5213bef91a6111aec87e3a8bbc37d7098f80847e165c17008b600365
 Section: Multimedia
 Homepage: https://github.com/georgewoodall82/cadenza
 Description: Fast, beautiful music player for the iPod touch 2G-5G. Gapless, Opus, FLAC, MP3.

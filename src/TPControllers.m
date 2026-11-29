@@ -123,7 +123,7 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     self.view = v;
     [v release];
     CGRect b = v.bounds;
-    table = [[UITableView alloc] initWithFrame:b style:UITableViewStylePlain];
+    table = [[TPTouchTableView alloc] initWithFrame:b style:UITableViewStylePlain];
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -436,6 +436,7 @@ static NSArray *TPRandomPick(NSArray *src, int n) {
     viewToggle = [UIButton buttonWithType:UIButtonTypeCustom];
     viewToggle.frame = CGRectMake(w - 170, 4, 156, 28);
     viewToggle.titleLabel.font = [TPTheme font:14];
+    viewToggle.showsTouchWhenHighlighted = YES;
     viewToggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
     [viewToggle setTitle:gridMode ? @"Show as List" : @"Show as Grid" forState:UIControlStateNormal];
     [viewToggle setTitleColor:[TPTheme accent] forState:UIControlStateNormal];
@@ -568,6 +569,7 @@ static NSString *TPDecadeLabel(int year) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.frame = CGRectMake(w - 100, 4, 90, 26);
         b.titleLabel.font = [TPTheme font:14];
+        b.showsTouchWhenHighlighted = YES;
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
         [b setTitle:@"Shuffle" forState:UIControlStateNormal];
         [b setTitleColor:[TPTheme accent] forState:UIControlStateNormal];
@@ -575,13 +577,14 @@ static NSString *TPDecadeLabel(int year) {
         [v addSubview:b];
     }
     NSArray *albums = [spec objectForKey:@"albums"];
-    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 34, w, [TPShelfTile heightForSide:kShelfSide])];
+    UIScrollView *sv = [[TPTouchScrollView alloc] initWithFrame:CGRectMake(0, 34, w, [TPShelfTile heightForSide:kShelfSide])];
     sv.backgroundColor = [TPTheme background];
     sv.opaque = YES;
     sv.showsHorizontalScrollIndicator = NO;
     sv.showsVerticalScrollIndicator = NO;
     sv.directionalLockEnabled = YES;
     sv.alwaysBounceHorizontal = YES;
+    sv.delaysContentTouches = NO;          // shelf tiles darken the moment they are touched
     for (int i = 0; i < (int)[albums count]; i++) {
         TPShelfTile *t = [[TPShelfTile alloc] initWithAlbum:[albums objectAtIndex:i] x:14 + i * (kShelfSide + 12) side:kShelfSide];
         [t addTarget:self action:@selector(shelfTileTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -1009,7 +1012,7 @@ static NSString *TPDecadeLabel(int year) {
     topBar = bar;
     [bar release];
 
-    table = [[UITableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
+    table = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -1133,7 +1136,7 @@ static NSString *TPDecadeLabel(int year) {
     [v addSubview:bar];
     [bar release];
 
-    table = [[UITableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
+    table = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -1309,7 +1312,7 @@ static NSString *TPDecadeLabel(int year) {
     [v addSubview:bar];
     [bar release];
 
-    table = [[UITableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
+    table = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -1411,7 +1414,7 @@ static NSString *TPSizeString(unsigned long long b) {
     [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
                         right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
     [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.3"]];
+    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.3.1"]];
     [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, Opus, FLAC"]];
 }
 

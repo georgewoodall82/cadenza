@@ -113,10 +113,23 @@ at no cost.
   card worker discard a render that was started under the previous theme.
 - Per-theme non-colour settings: status bar style, scroll indicator, keyboard appearance, how the cover tint becomes a
   backdrop (`glowScale/glowAdd` Now Playing + album page, `blurScale/blurAdd` artist page), the Play/Shuffle pill radius, and
-  `gloss` flags (`TPGlossButtons/Bars/Tracks/Orbs`). Glass is pre-rendered once into small cached bitmaps
-  (`glossImageSize:`, `glassBarSize:`, `tubeWidth:`, `orbIcon:` in TPTheme.m) and only blitted when drawing; flat themes never touch it.
+  `gloss` flags (`TPGlossButtons/Bars/Tracks/Orbs/Covers/Headers`). Glass is pre-rendered once into small cached bitmaps
+  (`glossImageSize:`, `glassBarSize:`, `tubeWidth:`, `orbIcon:`, `bandHeight:`, `selectionSize:`, `coverGlossSize:` in TPTheme.m)
+  and only blitted when drawing; flat themes never touch it. Cover shine is baked into covers on the worker threads
+  (`bakedArt:`, album cards), so the caches are dropped on a theme switch.
 - The launch images (Resources/) are dark only; they cannot follow the theme.
 - Unverified on a device, like everything here: the iOS 7+ status bar style switch (`preferredStatusBarStyle` + `setStatusBarStyle:`).
+
+## Touch and animation notes
+
+- Every list / page uses `TPTouchTableView` / `TPTouchScrollView` (TPViews.m): they switch off `delaysContentTouches`, so
+  buttons and tiles inside scrolling pages react at once, and return YES from `touchesShouldCancelInContentView:` so a drag
+  that starts on a UIControl (shelf tiles, buttons) still scrolls. Use them for any new scrolling view.
+- Do not schedule timers with plain `performSelector:afterDelay:` for anything that must run while a list is coasting: the
+  run loop is in tracking mode then. Pass `inModes:` with `NSRunLoopCommonModes`.
+- The Now Playing slide rasterizes the sheet and the page under it for the duration of the animation
+  (`setSlideRasterized:`), after a ~70 ms pre-roll with the sheet parked 1 pt on screen so the bitmaps exist before it moves.
+  The scrubber timer starts only when the slide has finished.
 
 ## Background playback (tempod, iPod touch 2G only)
 

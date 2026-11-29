@@ -115,6 +115,18 @@
 // ---------------------------------------------------------------------------
 // Empty / scanning placeholder
 // ---------------------------------------------------------------------------
+// Scroll views that may take a touch back from a control inside them (shelf tiles are UIControls, which UIScrollView
+// otherwise never cancels) - needed now that touches are delivered without the usual delay, so that pressing a tile
+// and then dragging still scrolls.
+// Both also switch off the scroll view's usual ~150 ms hold-back of every touch, so buttons and tiles inside a scrolling
+// page react the moment they are touched. Every list / page in the app uses them.
+@interface TPTouchTableView : UITableView
+@end
+@interface TPTouchScrollView : UIScrollView
+@end
+// Turns the hold-back off on a scroll view and, for iOS 7+, on the scroll view UIKit hides inside a table.
+void TPMakeResponsive(UIScrollView *sv);
+
 @interface TPProgressBar : UIView {
     UIView *fill;
     float progress;
@@ -188,6 +200,7 @@
     float progress;
     id target;
     SEL openAction;
+    BOOL pressed;               // finger down on the bar itself (not on its buttons): drawn highlighted at once
 }
 - (void)setOpenTarget:(id)t action:(SEL)a;
 - (void)refresh;               // track / state changed

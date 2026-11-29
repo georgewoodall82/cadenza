@@ -39,7 +39,9 @@ enum {
     TPGlossButtons = 1,     // Play / Shuffle pills and the header buttons: glossy glass buttons
     TPGlossBars    = 2,     // tab bar, mini player, section headers: glass gradient; selected tab gets a glow
     TPGlossTracks  = 4,     // progress bars and the scrubber: glossy tubes with an orb knob
-    TPGlossOrbs    = 8      // play / pause as a glossy orb (mini player, Now Playing)
+    TPGlossOrbs    = 8,     // play / pause as a glossy orb (mini player, Now Playing), prev / next as silver orbs
+    TPGlossCovers  = 16,    // album covers and artist pictures get a glass shine and an outline
+    TPGlossHeaders = 32     // sky-blue glass band behind page titles, capsule search field, glass sort bar / top bar / sheets
 };
 
 // Posted (main thread) after the active theme changed. TPRootController rebuilds the whole interface in response, so
@@ -76,12 +78,21 @@ extern NSString *const TPThemeDidChangeNotification;
 + (BOOL)glossBars;
 + (BOOL)glossTracks;
 + (BOOL)glossOrbs;
++ (BOOL)glossCovers;
++ (BOOL)glossHeaders;
 + (CGFloat)pillRadius;                          // corner radius of the Play / Shuffle pills on album pages
 // Cached, main thread only (UIKit drawing contexts are used with the screen scale).
 + (UIImage *)glossImageSize:(CGSize)size radius:(CGFloat)radius color:(UIColor *)base pressed:(BOOL)pressed;   // glass button / orb
 + (UIImage *)glassBarSize:(CGSize)size color:(UIColor *)base;                                                  // opaque bar, lit from above
 + (UIImage *)tubeWidth:(CGFloat)w height:(CGFloat)h fill:(BOOL)fill;                                           // progress track / fill
 + (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s;                                     // glossy accent orb with a white icon
++ (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s silver:(BOOL)silver;                  // silver = pale glass orb, dark icon
++ (UIImage *)bandHeight:(CGFloat)h;                      // 4 pt wide tiling strip: glass blue at the top fading to the page colour
++ (UIImage *)fieldStripHeight:(CGFloat)h;                // 4 pt wide tiling strip for the inset search field
++ (UIImage *)selectionSize:(CGSize)size;                 // opaque row highlight: blue glass
++ (UIImage *)coverGlossSize:(CGSize)size radius:(CGFloat)radius;     // transparent shine + outline to lay over a cover
+// The same shine drawn straight into the current context (used while baking covers on worker threads).
++ (void)drawCoverGlossInRect:(CGRect)r radius:(CGFloat)radius circle:(BOOL)circle;
 
 // Themes. Switching is only done from Settings; everything else just reads the colours above (an array lookup).
 + (NSUInteger)themeCount;

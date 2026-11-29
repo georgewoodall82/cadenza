@@ -4,6 +4,7 @@
 #import "TPTheme.h"
 #import "TPLibrary.h"
 #import "TPArtwork.h"
+#import "TPArtistImages.h"
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kTabH = 49;
@@ -12,6 +13,7 @@ static const CGFloat kMiniH = 58;
 @implementation TPRootController
 
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [miniTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [tabControllers release];
@@ -112,6 +114,7 @@ static const CGFloat kMiniH = 58;
         reopenPicker = [[(UINavigationController *)cur topViewController] isKindOfClass:[TPThemeController class]];
 
     [[TPArtworkStore shared] themeChanged];
+    [[TPArtistImages shared] themeChanged];
     if (nowPlaying) {
         [nowPlaying.view removeFromSuperview];
         [nowPlaying didHide];
@@ -223,6 +226,7 @@ static const CGFloat kMiniH = 58;
     BOOL want = ([[TPPlayer shared] currentTrack] != nil);
     if (want == miniVisible) return;
     miniVisible = want;
+    if (want && !nowPlaying) [self performSelector:@selector(prepareNowPlaying) withObject:nil afterDelay:0.8];
     CGFloat W = self.view.bounds.size.width, H = self.view.bounds.size.height;
     mini.hidden = !want;
     container.frame = CGRectMake(0, 0, W, H - kTabH - (want ? kMiniH : 0));
@@ -266,22 +270,66 @@ static const CGFloat kMiniH = 58;
     nowPlayingVisible = YES;
     UIView *v = nowPlaying.view;
     CGRect b = self.view.bounds;
-    v.frame = CGRectMake(0, b.size.height, b.size.width, b.size.height);
+    // Parked with 1 pt showing, not fully off screen: the cached bitmaps below are only built for layers that are on
+    // screen, and building them is what made the first frames of the slide stutter. Do it now, then slide.
+    v.frame = CGRectMake(0, b.size.height - 1, b.size.width, b.size.height);
     [self.view addSubview:v];
     [nowPlaying willShow];
     [miniTimer invalidate];
     miniTimer = nil;
+    [self setSlideRasterized:YES];
+    // common modes: while a list is still coasting the run loop is in tracking mode, where an ordinary timer waits
+    [self performSelector:@selector(startShowSlide) withObject:nil afterDelay:0.07
+                  inModes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
+}
+
+- (void)startShowSlide {
+    if (!nowPlayingVisible) return;
+    CGRect b = self.view.bounds;
     [UIView beginAnimations:@"np" context:NULL];
     [UIView setAnimationDuration:0.32];
     [UIView setAnimationCurve:UIViewAnimationCurveEaseOut];
-    v.frame = b;
+    [UIView setAnimationDelegate:self];
+    [UIView setAnimationDidStopSelector:@selector(showFinished:finished:context:)];
+    nowPlaying.view.frame = b;
     [UIView commitAnimations];
+}
+
+// While the sheet slides, the page under it and the sheet itself are each drawn as ONE cached bitmap instead of a tree of
+// dozens of layers (rows, tiles, labels, buttons) that the iPod touch 2G's GPU would have to blend again every frame.
+// Switched off again at the end, so nothing stays cached.
+- (void)setSlideRasterized:(BOOL)on {
+    CGFloat sc = [[UIScreen mainScreen] scale];
+    UIView *list[4] = { container, mini, tabBar, nowPlaying ? nowPlaying.view : nil };
+    for (int i = 0; i < 4; i++) {
+        if (!list[i]) continue;
+        list[i].layer.rasterizationScale = sc;
+        list[i].layer.shouldRasterize = on;
+    }
+}
+
+- (void)showFinished:(NSString *)anim finished:(NSNumber *)f context:(void *)ctx {
+    if (!nowPlayingVisible) return;        // dismissed again mid-slide: the hide animation looks after everything
+    [self setSlideRasterized:NO];
+    [nowPlaying beginUpdates];
+}
+
+// Built ahead of time (a moment after the mini player first appears) so the first press does not also pay for creating
+// the whole view.
+- (void)prepareNowPlaying {
+    if (nowPlaying || ![[TPPlayer shared] currentTrack]) return;
+    nowPlaying = [[TPNowPlayingController alloc] init];
+    nowPlaying.delegate = self;
+    [nowPlaying view];
 }
 
 - (void)hideNowPlaying {
     if (!nowPlayingVisible) return;
     nowPlayingVisible = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(startShowSlide) object:nil];
     CGRect b = self.view.bounds;
+    [nowPlaying didHide];                  // stop the scrubber timer before sliding
+    [self setSlideRasterized:YES];
     [UIView beginAnimations:@"npHide" context:NULL];
     [UIView setAnimationDuration:0.28];
     [UIView setAnimationCurve:UIViewAnimationCurveEaseIn];
@@ -293,6 +341,7 @@ static const CGFloat kMiniH = 58;
 
 - (void)hideFinished:(NSString *)anim finished:(NSNumber *)f context:(void *)ctx {
     if (nowPlayingVisible) return;       // reopened mid-animation
+    [self setSlideRasterized:NO];
     [nowPlaying.view removeFromSuperview];
     [nowPlaying didHide];
     [self stateChanged];                 // restart the mini timer if still playing

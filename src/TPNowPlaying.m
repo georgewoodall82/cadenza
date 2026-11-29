@@ -13,6 +13,7 @@
     [timer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [shownKey release];
+    [artShownKey release];
     [super dealloc];
 }
 
@@ -71,7 +72,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [queueButton setImage:[TPTheme icon:TPIconQueue size:24 color:[TPTheme ink75]] forState:UIControlStateNormal];
     [v addSubview:queueButton];
 
-    queueTable = [[UITableView alloc] initWithFrame:CGRectMake(0, topPad - 2, W, titleY - 8 - (topPad - 2)) style:UITableViewStylePlain];
+    queueTable = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, topPad - 2, W, titleY - 8 - (topPad - 2)) style:UITableViewStylePlain];
     queueTable.backgroundColor = [UIColor clearColor];
     queueTable.separatorStyle = UITableViewCellSeparatorStyleNone;
     queueTable.indicatorStyle = [TPTheme indicatorStyle];
@@ -92,6 +93,12 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [artTap release];
     [v addSubview:artView];
     [artView release];
+    if ([TPTheme glossCovers]) {
+        artGloss = [[UIImageView alloc] initWithImage:[TPTheme coverGlossSize:CGSizeMake(artSize, artSize) radius:8]];
+        artGloss.frame = artView.frame;
+        [v addSubview:artGloss];
+        [artGloss release];
+    }
 
     titleLabel = TPLabel(CGRectMake(24, titleY, W - 48, 26), [TPTheme boldFont:21], [TPTheme ink], UITextAlignmentCenter);
     [v addSubview:titleLabel];
@@ -123,10 +130,16 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     playButton = TPIconButton(CGRectMake((W - 72) / 2, playCY - 36, 72, 72), @selector(togglePlay), self);
     [v addSubview:playButton];
     prevButton = TPIconButton(CGRectMake(W / 2 - 36 - 74, playCY - 26, 68, 52), @selector(prevTapped), self);
-    [prevButton setImage:[TPTheme icon:TPIconPrev size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
+    if ([TPTheme glossOrbs])
+        [prevButton setImage:[TPTheme orbIcon:TPIconPrev diameter:50 iconSize:28 silver:YES] forState:UIControlStateNormal];
+    else
+        [prevButton setImage:[TPTheme icon:TPIconPrev size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
     [v addSubview:prevButton];
     nextButton = TPIconButton(CGRectMake(W / 2 + 36 + 6, playCY - 26, 68, 52), @selector(nextTapped), self);
-    [nextButton setImage:[TPTheme icon:TPIconNext size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
+    if ([TPTheme glossOrbs])
+        [nextButton setImage:[TPTheme orbIcon:TPIconNext diameter:50 iconSize:28 silver:YES] forState:UIControlStateNormal];
+    else
+        [nextButton setImage:[TPTheme icon:TPIconNext size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
     [v addSubview:nextButton];
     shuffleButton = TPIconButton(CGRectMake(6, playCY - 22, 48, 44), @selector(shuffleTapped), self);
     [v addSubview:shuffleButton];
@@ -158,6 +171,11 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [self view];
     [self trackChanged];
     [self stateChanged];
+    [self tick];
+}
+
+// Nothing may change on screen while the sheet slides (it is drawn as one flat bitmap then), so the timer waits.
+- (void)beginUpdates {
     [timer invalidate];
     timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     [self tick];
@@ -194,6 +212,13 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     UIImage *img = al ? [[TPArtworkStore shared] largeForAlbum:al] : nil;
     UIImage *thumb = al ? [[TPArtworkStore shared] thumbForAlbum:al] : nil;
     UIImage *show = img ? img : thumb;
+    // Same cover as already shown (and no better picture has arrived since): nothing to rebuild. The backdrop gradient
+    // is a bitmap the GPU would have to upload again, which is exactly what we do not want at the moment of the slide.
+    NSString *k = al.key ? al.key : @"";
+    if (artShownKey && [artShownKey isEqualToString:k] && artShownLarge == (img != nil) && artView.image) return;
+    [artShownKey release];
+    artShownKey = [k copy];
+    artShownLarge = (img != nil);
     if (!show) show = [TPTheme placeholderArtOfSize:artSize];
     artView.image = show;
     UIColor *tint = [TPArtworkStore averageColorOfImage:(thumb ? thumb : img)];
@@ -215,6 +240,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 - (void)toggleQueue {
     showingQueue = !showingQueue;
     artView.hidden = showingQueue;
+    artGloss.hidden = showingQueue;
     queueTable.hidden = !showingQueue;
     if (showingQueue) {
         [self reloadQueue];

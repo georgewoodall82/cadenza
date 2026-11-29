@@ -361,6 +361,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
 }
 
 - (void)purgeMemory { [cache removeAllObjects]; [listCache removeAllObjects]; }
+- (void)themeChanged { [listCache removeAllObjects]; }
 
 - (void)clearDownloaded {
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -472,8 +473,9 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
             sq = full;
         }
     }
+    NSInteger gen = [TPTheme generation];                 // a theme switch while baking: drop the result (old gloss)
     UIImage *baked = sq ? [TPTheme bakedArt:sq size:[[req objectForKey:@"listSize"] floatValue] circle:YES radius:0 scale:scale] : nil;
-    if (baked) [listCache setObject:baked forKey:key];
+    if (baked && gen == [TPTheme generation]) [listCache setObject:baked forKey:key];
     [cond lock];
     [pending removeObject:key];
     [cond unlock];
