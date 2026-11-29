@@ -264,6 +264,106 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
     return img;
 }
 
++ (UIImage *)placeholderArtistOfSize:(CGFloat)size scale:(CGFloat)scale badge:(BOOL)badge {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, scale);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect all = CGRectMake(0, 0, size, size);
+    CGContextSaveGState(c);
+    CGContextAddEllipseInRect(c, all);
+    CGContextClip(c);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[8] = {0.22f, 0.22f, 0.25f, 1.0f, 0.10f, 0.10f, 0.12f, 1.0f};
+    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
+    CGContextDrawLinearGradient(c, grad, CGPointMake(0, 0), CGPointMake(size, size), 0);
+    CGGradientRelease(grad);
+    CGColorSpaceRelease(cs);
+    CGContextSetRGBFillColor(c, 1, 1, 1, 0.20f);
+    CGFloat hr = size * 0.17f;
+    CGContextFillEllipseInRect(c, CGRectMake(size / 2 - hr, size * 0.38f - hr, hr * 2, hr * 2));   // head
+    CGContextFillEllipseInRect(c, CGRectMake(size * 0.15f, size * 0.62f, size * 0.70f, size * 0.80f)); // shoulders
+    CGContextRestoreGState(c);
+    if (badge) {
+        CGFloat br = size * 0.12f;
+        CGFloat bx = size * 0.5f + size * 0.5f * 0.7071f, by = bx;
+        CGContextSetRGBFillColor(c, 0, 0, 0, 1);
+        CGContextFillEllipseInRect(c, CGRectMake(bx - br - 2.5f, by - br - 2.5f, (br + 2.5f) * 2, (br + 2.5f) * 2));
+        const CGFloat *ac = CGColorGetComponents([TPTheme accent].CGColor);
+        CGContextSetRGBFillColor(c, ac[0], ac[1], ac[2], 1);
+        CGContextFillEllipseInRect(c, CGRectMake(bx - br, by - br, br * 2, br * 2));
+        CGContextSetRGBStrokeColor(c, 1, 1, 1, 1);
+        CGContextSetLineWidth(c, br * 0.24f);
+        CGContextSetLineCap(c, kCGLineCapRound);
+        CGContextMoveToPoint(c, bx - br * 0.5f, by); CGContextAddLineToPoint(c, bx + br * 0.5f, by);
+        CGContextMoveToPoint(c, bx, by - br * 0.5f); CGContextAddLineToPoint(c, bx, by + br * 0.5f);
+        CGContextStrokePath(c);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
+// One pass of a box blur (radius r, edges clamped) over `n` pixels spaced `step` bytes apart, 3 colour channels.
+static void TPBoxLine(unsigned char *p, int n, int step, int r, unsigned char *tmp) {
+    for (int ch = 0; ch < 3; ch++) {
+        int sum = 0;
+        for (int i = -r; i <= r; i++) { int k = i < 0 ? 0 : (i >= n ? n - 1 : i); sum += p[k * step + ch]; }
+        for (int i = 0; i < n; i++) {
+            tmp[i] = (unsigned char)(sum / (2 * r + 1));
+            int add = i + r + 1, sub = i - r;
+            sum += p[(add >= n ? n - 1 : add) * step + ch] - p[(sub < 0 ? 0 : sub) * step + ch];
+        }
+        for (int i = 0; i < n; i++) p[i * step + ch] = tmp[i];
+    }
+}
+
++ (UIImage *)blurredBackdropFromImage:(UIImage *)art size:(CGSize)size {
+    if (!art) art = [TPTheme placeholderArtOfSize:64];
+    // A real blur on a small bitmap (~64 px wide); the image view then stretches it with the GPU's bilinear filter,
+    // which stays smooth at any size (scaling a tiny bitmap up in Core Graphics shows blocks).
+    int w = 64, h = (int)(w * size.height / size.width + 0.5f);
+    if (h < 8) h = 8;
+    size_t stride = (size_t)w * 4;
+    unsigned char *px = (unsigned char *)calloc(stride * h, 1);
+    if (!px) return nil;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(px, w, h, 8, stride, cs, kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(cs);
+    if (!c) { free(px); return nil; }
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    CGContextDrawImage(c, CGRectMake(0, -(w - h) / 2.0f, w, w), art.CGImage);   // square picture, centred, cropped to the strip
+    CGContextRelease(c);
+
+    int m = w > h ? w : h;
+    unsigned char *tmp = (unsigned char *)malloc(m);
+    if (!tmp) { free(px); return nil; }
+    for (int pass = 0; pass < 3; pass++) {
+        for (int y = 0; y < h; y++) TPBoxLine(px + y * stride, w, 4, 5, tmp);
+        for (int x = 0; x < w; x++) TPBoxLine(px + x * 4, h, (int)stride, 5, tmp);
+    }
+    free(tmp);
+
+    // darken (white text stays readable) and fade to black at the top and bottom
+    for (int y = 0; y < h; y++) {
+        float t = (float)y / (float)(h - 1), f;
+        if (t < 0.30f) f = t / 0.30f; else if (t > 0.60f) f = (1.0f - t) / 0.40f; else f = 1.0f;
+        int mul = (int)(f * 0.70f * 256.0f);
+        unsigned char *row = px + y * stride;
+        for (int x = 0; x < w; x++)
+            for (int ch = 0; ch < 3; ch++) row[x * 4 + ch] = (unsigned char)((row[x * 4 + ch] * mul) >> 8);
+    }
+
+    cs = CGColorSpaceCreateDeviceRGB();
+    c = CGBitmapContextCreate(px, w, h, 8, stride, cs, kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(cs);
+    CGImageRef cg = c ? CGBitmapContextCreateImage(c) : NULL;      // copies the pixels
+    if (c) CGContextRelease(c);
+    free(px);
+    if (!cg) return nil;
+    UIImage *img = [UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return img;
+}
+
 + (UIImage *)backgroundGradientWithColor:(UIColor *)tint size:(CGSize)size {
     if (!tint) tint = [UIColor colorWithWhite:0.25f alpha:1.0f];
     const CGFloat *cc = CGColorGetComponents(tint.CGColor);

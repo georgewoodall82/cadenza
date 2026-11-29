@@ -38,6 +38,12 @@ typedef enum {
 
 + (UIImage *)icon:(TPIcon)icon size:(CGFloat)size color:(UIColor *)color;
 + (UIImage *)placeholderArtOfSize:(CGFloat)size;      // dark tile with a note
+// Blank artist portrait: a circle with a person silhouette. badge = small "+" marker (tap to add a picture).
+// Pre-rendered at `size` points (transparent outside the circle). Safe on a worker thread.
++ (UIImage *)placeholderArtistOfSize:(CGFloat)size scale:(CGFloat)scale badge:(BOOL)badge;
+// Soft coloured glow for behind an artist picture: the picture box-blurred on a ~64 px bitmap, darkened and faded to
+// black at the top and bottom. Meant to be stretched to `size` by an image view (bilinear = smooth). Drawn once.
++ (UIImage *)blurredBackdropFromImage:(UIImage *)art size:(CGSize)size;
 + (UIImage *)backgroundGradientWithColor:(UIColor *)tint size:(CGSize)size;
 
 // Cover scaled once into a transparent-cornered bitmap (circle or rounded rect) so lists only have to blit it.

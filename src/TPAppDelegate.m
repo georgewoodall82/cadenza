@@ -1,4 +1,5 @@
 #import "TPAppDelegate.h"
+#import "TPArtistImages.h"
 #import "TPRootController.h"
 #import "TPLibrary.h"
 #import "TPPlayer.h"
@@ -38,6 +39,7 @@
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)app {
     [[TPArtworkStore shared] purgeMemory];
+    [[TPArtistImages shared] purgeMemory];
 }
 
 - (void)dealloc {

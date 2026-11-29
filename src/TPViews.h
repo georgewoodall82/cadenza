@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 @interface TPListRowView : UIView {
     TPAlbum *artAlbum;
+    NSString *artistName;        // artist rows: show the artist's own picture when there is one, else the album cover
     NSString *title;
     NSString *subtitle;
     NSString *rightText;
@@ -23,6 +24,7 @@
 @property (nonatomic, assign) BOOL translucent;      // no background fill (rows over a gradient)
 @property (nonatomic, retain) UIColor *titleColor;   // nil = default
 @property (nonatomic, retain) TPAlbum *artAlbum;
+@property (nonatomic, copy) NSString *artistName;   // cleared by configureTitle:, set afterwards by artist lists
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, copy) NSString *rightText;
@@ -212,4 +214,71 @@
 @property (nonatomic, readonly) NSArray *titles;
 @property (nonatomic, assign) int selectedIndex;
 - (id)initWithFrame:(CGRect)f titles:(NSArray *)titles;
+@end
+
+// ---------------------------------------------------------------------------
+// Top of the artist page: blurred, coloured glow, round artist picture (a button), name, counts, Shuffle.
+// ---------------------------------------------------------------------------
+@interface TPArtistHeaderView : UIView {
+    UIImageView *backdrop;
+    UIButton *photoButton;
+    UILabel *nameLabel;
+    UILabel *subtitleLabel;
+    UIButton *shuffleButton;
+    UIImage *shownPicture;       // what the current backdrop/photo were built from (nil = placeholder)
+    BOOL built;
+}
+@property (nonatomic, readonly) UIButton *photoButton;
+@property (nonatomic, readonly) UILabel *subtitleLabel;
+@property (nonatomic, readonly) UIButton *shuffleButton;
+- (id)initWithName:(NSString *)name width:(CGFloat)w;
+// The artist's square picture, or nil for the blank placeholder (with the "+" marker).
+- (void)setPicture:(UIImage *)square;
+@end
+
+// ---------------------------------------------------------------------------
+// Bottom sheet with a few choices + Cancel, drawn with plain views (the system UIActionSheet is a shim around
+// UIAlertController on iOS 8+ and hangs in this app). Add it to the window so nothing covers it.
+// ---------------------------------------------------------------------------
+@protocol TPChoiceSheetDelegate <NSObject>
+- (void)choiceSheet:(id)sheet didChoose:(NSInteger)index;     // index into `buttons`; -1 = cancelled
+@end
+
+@interface TPChoiceSheet : UIView {
+    id<TPChoiceSheetDelegate> delegate;
+    UIView *panel;
+    BOOL closing;
+}
+@property (nonatomic, assign) id<TPChoiceSheetDelegate> delegate;
+- (id)initWithTitle:(NSString *)title buttons:(NSArray *)buttons destructiveIndex:(NSInteger)destructive;
+- (void)showInView:(UIView *)host;
+@end
+
+// ---------------------------------------------------------------------------
+// Top of the album page as ONE opaque, self-drawing view (cover, title, artist, details, Play / Shuffle pills).
+// A stack of labels, buttons and a rounded-corner mask is what made scrolling the top of the page stutter on the 2G;
+// this is drawn once and then only blitted while scrolling.
+// ---------------------------------------------------------------------------
+@interface TPAlbumHeaderView : UIView {
+    UIImage *artBaked;           // cover with rounded corners, at display size
+    UIImage *artSource;          // what artBaked was made from (skip rebuilding the same image)
+    UIImage *glow;               // cover-coloured gradient behind the header (like the Now Playing page), nil = plain black
+    UIColor *topColor;           // the gradient's first colour, for the bar above the page
+    BOOL hasTint;
+    NSString *title;
+    NSString *artist;
+    NSString *meta;
+    id target;
+    SEL playAction, shuffleAction;
+    int pressed;                 // 0 none, 1 Play, 2 Shuffle
+}
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *artist;
+@property (nonatomic, copy) NSString *meta;
+@property (nonatomic, readonly) UIColor *topColor;   // colour at the very top of the glow (black when there is none)
+- (id)initWithWidth:(CGFloat)w;
+- (void)setTarget:(id)t playAction:(SEL)play shuffleAction:(SEL)shuffle;
+- (void)setCover:(UIImage *)img;
+// tintImage: the real cover the glow colour is taken from (nil = placeholder cover: no glow, plain black).
+- (void)setCover:(UIImage *)img tintImage:(UIImage *)tintImage;
 @end

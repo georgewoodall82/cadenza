@@ -1,6 +1,7 @@
 #import "TPControllers.h"
 #import "TPLibrary.h"
 #import "TPArtwork.h"
+#import "TPArtistImages.h"
 #import "TPPlayer.h"
 #import "TPTheme.h"
 #import "TPHistory.h"
@@ -877,8 +878,20 @@ static NSString *TPDecadeLabel(int year) {
 @implementation TPArtistsController
 
 - (NSString *)screenTitle { return @"Artists"; }
-- (void)dealloc { [letters release]; [sections release]; [headerCache release]; [super dealloc]; }
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [letters release]; [sections release]; [headerCache release];
+    [super dealloc];
+}
 - (BOOL)isEmpty { return [[TPLibrary shared].artists count] == 0; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artistPicturesChanged)
+                                                 name:TPArtistImageDidChangeNotification object:nil];
+}
+// a picture was downloaded, chosen, removed or cleared on an artist page: rows pick up the new set
+- (void)artistPicturesChanged { [table reloadData]; }
 
 - (void)loadView {
     [super loadView];
@@ -931,6 +944,7 @@ static NSString *TPDecadeLabel(int year) {
     [cell.rowView configureTitle:a.name subtitle:sub right:nil left:nil
                            album:[a.albums count] ? [a.albums objectAtIndex:0] : nil
                          showArt:YES circle:YES artSize:44 playing:NO disclosure:YES];
+    cell.rowView.artistName = a.name;       // its own picture if one was downloaded, else the album cover
     return cell;
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
@@ -980,21 +994,6 @@ static NSString *TPDecadeLabel(int year) {
     }
 }
 
-static UIButton *TPPill(NSString *title, TPIcon icon, BOOL filled, CGRect f) {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.frame = f;
-    b.backgroundColor = filled ? [TPTheme accent] : [TPTheme surfaceHighlight];
-    b.layer.cornerRadius = 8;
-    b.titleLabel.font = [TPTheme boldFont:15];
-    UIColor *fg = filled ? [UIColor whiteColor] : [TPTheme accent];
-    [b setTitleColor:fg forState:UIControlStateNormal];
-    [b setTitle:title forState:UIControlStateNormal];
-    [b setImage:[TPTheme icon:icon size:18 color:fg] forState:UIControlStateNormal];
-    b.imageEdgeInsets = UIEdgeInsetsMake(0, -8, 0, 0);
-    b.showsTouchWhenHighlighted = YES;
-    return b;
-}
-
 - (void)loadView {
     CGRect f = [[UIScreen mainScreen] applicationFrame];
     UIView *v = [[UIView alloc] initWithFrame:f];
@@ -1007,6 +1006,7 @@ static UIButton *TPPill(NSString *title, TPIcon icon, BOOL filled, CGRect f) {
     TPTopBar *bar = [[TPTopBar alloc] initWithWidth:w backTitle:backTitle];
     [bar.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
     [v addSubview:bar];
+    topBar = bar;
     [bar release];
 
     table = [[UITableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
@@ -1019,58 +1019,19 @@ static UIButton *TPPill(NSString *title, TPIcon icon, BOOL filled, CGRect f) {
     [v addSubview:table];
     [table release];
 
-    UIView *hv = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 338)];
-    hv.backgroundColor = [TPTheme background];
-    CGFloat art = 190;
-    artView = [[UIImageView alloc] initWithFrame:CGRectMake((w - art) / 2, 8, art, art)];
-    artView.layer.cornerRadius = 8;
-    artView.layer.masksToBounds = YES;
-    artView.layer.shouldRasterize = YES;
-    artView.layer.rasterizationScale = [[UIScreen mainScreen] scale];
-    [hv addSubview:artView];
-    [artView release];
-
-    titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 206, w - 28, 26)];
-    titleLabel.font = [TPTheme boldFont:20];
-    titleLabel.textColor = [TPTheme textPrimary];
-    titleLabel.textAlignment = UITextAlignmentCenter;
-    titleLabel.backgroundColor = [TPTheme background];
-    titleLabel.text = album.title;
-    [hv addSubview:titleLabel];
-    [titleLabel release];
-
-    artistLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 233, w - 28, 22)];
-    artistLabel.font = [TPTheme font:16];
-    artistLabel.textColor = [TPTheme accent];
-    artistLabel.textAlignment = UITextAlignmentCenter;
-    artistLabel.backgroundColor = [TPTheme background];
-    artistLabel.text = album.artist;
-    [hv addSubview:artistLabel];
-    [artistLabel release];
-
     NSMutableArray *bits = [NSMutableArray array];
     if (album.year) [bits addObject:[NSString stringWithFormat:@"%d", album.year]];
     int n = (int)[album.tracks count];
     [bits addObject:[NSString stringWithFormat:@"%d song%@", n, n == 1 ? @"" : @"s"]];
     if (album.duration > 0) [bits addObject:TPFormatDuration(album.duration)];
-    metaLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 257, w - 28, 16)];
-    metaLabel.font = [TPTheme font:12];
-    metaLabel.textColor = [TPTheme textSecondary];
-    metaLabel.textAlignment = UITextAlignmentCenter;
-    metaLabel.backgroundColor = [TPTheme background];
-    metaLabel.text = [bits componentsJoinedByString:@" · "];
-    [hv addSubview:metaLabel];
-    [metaLabel release];
 
-    CGFloat bw = floorf((w - 14 * 3) / 2);
-    UIButton *play = TPPill(@"Play", TPIconPlay, YES, CGRectMake(14, 286, bw, 42));
-    [play addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];
-    [hv addSubview:play];
-    UIButton *shuf = TPPill(@"Shuffle", TPIconShuffle, NO, CGRectMake(28 + bw, 286, bw, 42));
-    [shuf addTarget:self action:@selector(shuffleAll) forControlEvents:UIControlEventTouchUpInside];
-    [hv addSubview:shuf];
-    table.tableHeaderView = hv;
-    [hv release];
+    headerView = [[TPAlbumHeaderView alloc] initWithWidth:w];
+    headerView.title = album.title;
+    headerView.artist = album.artist;
+    headerView.meta = [bits componentsJoinedByString:@" · "];
+    [headerView setTarget:self playAction:@selector(playAll) shuffleAction:@selector(shuffleAll)];
+    table.tableHeaderView = headerView;
+    [headerView release];
     [self updateArt];
 }
 
@@ -1090,8 +1051,10 @@ static UIButton *TPPill(NSString *title, TPIcon icon, BOOL filled, CGRect f) {
 - (void)updateArt {
     UIImage *img = [[TPArtworkStore shared] largeForAlbum:album];
     if (!img) img = [[TPArtworkStore shared] thumbForAlbum:album];
+    UIImage *real = img;                       // a real cover gives the page its colour glow, the placeholder does not
     if (!img) img = [TPTheme placeholderArtOfSize:190];
-    artView.image = img;
+    [headerView setCover:img tintImage:real];
+    topBar.backgroundColor = headerView.topColor ? headerView.topColor : [TPTheme background];
 }
 - (void)artLoaded:(NSNotification *)n {
     if ([[[n userInfo] objectForKey:@"key"] isEqualToString:album.key]) [self updateArt];
@@ -1150,7 +1113,13 @@ static UIButton *TPPill(NSString *title, TPIcon icon, BOOL filled, CGRect f) {
     }
     return self;
 }
-- (void)dealloc { [artist release]; [backTitle release]; [super dealloc]; }
+- (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSNotificationCenter defaultCenter] removeObserver:table];
+    [artist release]; [backTitle release];
+    [super dealloc];
+}
 
 - (void)loadView {
     CGRect f = [[UIScreen mainScreen] applicationFrame];
@@ -1174,32 +1143,119 @@ static UIButton *TPPill(NSString *title, TPIcon icon, BOOL filled, CGRect f) {
     [v addSubview:table];
     [table release];
 
-    TPTitleHeader *th = [[TPTitleHeader alloc] initWithTitle:artist.name width:w];
-    th.titleLabel.font = [TPTheme boldFont:28];
-    th.titleLabel.adjustsFontSizeToFitWidth = YES;
-    th.titleLabel.minimumFontSize = 16;
-    CGRect tf = th.titleLabel.frame;
-    tf.size.width = w - 28 - 106;
-    th.titleLabel.frame = tf;
+    headerView = [[TPArtistHeaderView alloc] initWithName:artist.name width:w];
     int na = (int)[artist.albums count];
-    th.subtitleLabel.text = [NSString stringWithFormat:@"%d album%@, %d song%@", na, na == 1 ? @"" : @"s",
-                             artist.trackCount, artist.trackCount == 1 ? @"" : @"s"];
-    th.actionButton.hidden = NO;
-    [th.actionButton setTitle:@"Shuffle" forState:UIControlStateNormal];
-    [th.actionButton addTarget:self action:@selector(shuffleAll) forControlEvents:UIControlEventTouchUpInside];
-    table.tableHeaderView = th;
-    [th release];
+    headerView.subtitleLabel.text = [NSString stringWithFormat:@"%d album%@, %d song%@", na, na == 1 ? @"" : @"s",
+                                     artist.trackCount, artist.trackCount == 1 ? @"" : @"s"];
+    [headerView.shuffleButton addTarget:self action:@selector(shuffleAll) forControlEvents:UIControlEventTouchUpInside];
+    [headerView.photoButton addTarget:self action:@selector(photoTapped) forControlEvents:UIControlEventTouchUpInside];
+    table.tableHeaderView = headerView;
+    [headerView release];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [[NSNotificationCenter defaultCenter] addObserver:table selector:@selector(reloadData)
-                                                 name:TPArtworkDidLoadNotification object:nil];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:table selector:@selector(reloadData) name:TPArtworkDidLoadNotification object:nil];
+    [nc addObserver:self selector:@selector(artistImageChanged:) name:TPArtistImageDidChangeNotification object:nil];
+    // on disk: shown at once (no blank placeholder first); otherwise looked up / downloaded in the background
+    UIImage *pic = [[TPArtistImages shared] imageForArtistNow:artist.name];
+    if (!pic) pic = [[TPArtistImages shared] imageForArtist:artist.name];
+    [headerView setPicture:pic];
 }
 - (void)viewDidUnload {
     [[NSNotificationCenter defaultCenter] removeObserver:table];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    headerView = nil;
     [super viewDidUnload];
 }
+
+#pragma mark artist picture
+
+- (void)artistImageChanged:(NSNotification *)n {
+    NSString *name = [[n userInfo] objectForKey:@"name"];
+    if (name && ![name isEqualToString:artist.name] && [name caseInsensitiveCompare:artist.name] != NSOrderedSame) return;
+    NSString *result = [[n userInfo] objectForKey:@"result"];
+    if (result && ![result isEqualToString:@"found"])
+        [self showStatus:[result isEqualToString:@"network"] ? @"Couldn't reach TheAudioDB"
+                                                              : @"TheAudioDB has no picture for this artist"
+             autoRestore:YES];
+    else [self restoreSubtitle];
+    [headerView setPicture:[[TPArtistImages shared] imageForArtist:artist.name]];
+}
+
+- (void)showStatus:(NSString *)text autoRestore:(BOOL)restore {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(restoreSubtitle) object:nil];
+    headerView.subtitleLabel.text = text;
+    if (restore) [self performSelector:@selector(restoreSubtitle) withObject:nil afterDelay:4.0];
+}
+- (void)restoreSubtitle {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(restoreSubtitle) object:nil];
+    int na = (int)[artist.albums count];
+    headerView.subtitleLabel.text = [NSString stringWithFormat:@"%d album%@, %d song%@", na, na == 1 ? @"" : @"s",
+                                     artist.trackCount, artist.trackCount == 1 ? @"" : @"s"];
+}
+
+// The tab pages are plain subviews of TPRootController (not child controllers) with the tab bar and mini player drawn
+// over their bottom edge, so a sheet shown in this page's view has its Cancel button covered, and a modal presented from
+// this controller has no presenting parent. Use the window and the window's root controller instead.
+- (UIWindow *)hostWindow {
+    UIWindow *w = self.view.window;
+    return w ? w : [[UIApplication sharedApplication] keyWindow];
+}
+
+- (void)photoTapped {
+    UIWindow *w = [self hostWindow];
+    if (!w || [w viewWithTag:7731]) return;
+    BOOL has = [[TPArtistImages shared] hasPictureForArtist:artist.name];
+    NSArray *titles = has ? [NSArray arrayWithObjects:@"Choose from Photos", @"Download from TheAudioDB", @"Remove Picture", nil]
+                          : [NSArray arrayWithObjects:@"Choose from Photos", @"Download from TheAudioDB", nil];
+    TPChoiceSheet *sheet = [[TPChoiceSheet alloc] initWithTitle:artist.name buttons:titles destructiveIndex:has ? 2 : -1];
+    sheet.tag = 7731;
+    sheet.delegate = self;
+    [sheet showInView:w];
+    [sheet release];
+}
+
+- (void)choiceSheet:(id)sheet didChoose:(NSInteger)i {
+    if (i < 0) return;
+    if (i == 1) {
+        [self showStatus:@"Looking for a picture…" autoRestore:NO];
+        [[TPArtistImages shared] redownloadPictureForArtist:artist.name];
+        return;
+    }
+    if (i == 2) {
+        [[TPArtistImages shared] removePictureForArtist:artist.name];
+        return;
+    }
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) {
+        UIAlertView *av = [[UIAlertView alloc] initWithTitle:@"No Photos"
+                                                     message:@"The photo library is not available on this device."
+                                                    delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
+        [av show];
+        [av release];
+        return;
+    }
+    UIViewController *host = [self hostWindow].rootViewController;
+    if (!host) return;
+    UIImagePickerController *p = [[UIImagePickerController alloc] init];
+    p.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    p.allowsEditing = YES;                  // square crop
+    p.delegate = self;
+    [host presentModalViewController:p animated:YES];
+    [p release];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    UIImage *img = [info objectForKey:UIImagePickerControllerEditedImage];
+    if (!img) img = [info objectForKey:UIImagePickerControllerOriginalImage];
+    [[TPArtistImages shared] setUserImage:img forArtist:artist.name];   // scaled + saved off the main thread
+    [[self hostWindow].rootViewController dismissModalViewControllerAnimated:YES];
+}
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [[self hostWindow].rootViewController dismissModalViewControllerAnimated:YES];
+}
+
 - (void)back { [self.navigationController popViewControllerAnimated:YES]; }
 - (void)shuffleAll {
     NSMutableArray *all = [NSMutableArray array];
@@ -1281,6 +1337,12 @@ static NSString *TPSizeString(unsigned long long b) {
     [rows addObject:[self row:@"section" title:@"Music Folders" sub:nil right:nil]];
     for (NSString *root in [TPLibrary scanRoots])
         [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
+    [rows addObject:[self row:@"section" title:@"Artist Pictures" sub:nil right:nil]];
+    [rows addObject:[self row:@"action" title:@"Download Artist Pictures" sub:@"toggleartists"
+                        right:[TPArtistImages downloadsEnabled] ? @"On" : @"Off"]];
+    [rows addObject:[self row:@"info" title:@"Source" sub:nil right:@"TheAudioDB.com"]];
+    [rows addObject:[self row:@"action" title:@"Clear Downloaded Pictures" sub:@"clearartists"
+                        right:TPSizeString([[TPArtistImages shared] downloadedSize])]];
     [rows addObject:[self row:@"section" title:@"Storage" sub:nil right:nil]];
     [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
                         right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
@@ -1367,6 +1429,10 @@ static NSString *TPSizeString(unsigned long long b) {
                                                         delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
             [av show];
             [av release];
+        } else if ([a isEqualToString:@"toggleartists"]) {
+            [TPArtistImages setDownloadsEnabled:![TPArtistImages downloadsEnabled]];
+        } else if ([a isEqualToString:@"clearartists"]) {
+            [[TPArtistImages shared] clearDownloaded];
         } else if ([a isEqualToString:@"clearart"]) {
             [[TPArtworkStore shared] clearDiskCache];
             [[NSNotificationCenter defaultCenter] postNotificationName:TPArtworkDidLoadNotification object:nil

@@ -1,7 +1,14 @@
 #import <UIKit/UIKit.h>
+#import <ImageIO/ImageIO.h>
 #import "TPModels.h"
 
 extern NSString *const TPArtworkDidLoadNotification;   // userInfo: key (album key)
+
+// Image helpers shared with the artist pictures. Both return a +1 CGImage (or NULL).
+// TPCreateSquareImage: aspect-fills `src` into an opaque px x px bitmap (also forces the decode).
+// TPCreateThumbFromSource: ImageIO thumbnail of at most px, then squared as above.
+CGImageRef TPCreateSquareImage(CGImageRef src, int px);
+CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px);
 
 // Loads, downsizes, decodes and caches album artwork off the main thread.
 // Memory use is bounded (NSCache) and decoded images are small bitmaps so

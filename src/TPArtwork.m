@@ -21,7 +21,7 @@ static NSString *TPMD5(NSString *s) {
 }
 
 // Draws `src` aspect-filled into a fresh px x px opaque BGRA bitmap and wraps it as a UIImage.
-static CGImageRef TPCreateSquareImage(CGImageRef src, int px) {
+CGImageRef TPCreateSquareImage(CGImageRef src, int px) {
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(NULL, px, px, 8, 0, cs, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(cs);
@@ -36,7 +36,7 @@ static CGImageRef TPCreateSquareImage(CGImageRef src, int px) {
     return out;
 }
 
-static CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
+CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
     if (!src) return NULL;
     NSDictionary *opts = [NSDictionary dictionaryWithObjectsAndKeys:
                           (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailFromImageAlways,

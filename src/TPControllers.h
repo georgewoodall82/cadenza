@@ -67,10 +67,8 @@
     TPAlbum *album;
     NSString *backTitle;
     UITableView *table;
-    UIImageView *artView;
-    UILabel *titleLabel;
-    UILabel *artistLabel;
-    UILabel *metaLabel;
+    TPAlbumHeaderView *headerView;   // cover + texts + Play/Shuffle, one flat view (owned by the table)
+    TPTopBar *topBar;                // takes the colour at the top of the cover glow (owned by the view)
     BOOL needsReload;
     NSArray *discGroups;        // array of track arrays, one per disc (nil for single-disc albums)
     NSArray *discTitles;
@@ -79,10 +77,14 @@
 - (id)initWithAlbum:(TPAlbum *)a backTitle:(NSString *)bt;
 @end
 
-@interface TPArtistDetailController : UIViewController <UITableViewDataSource, UITableViewDelegate> {
+// Artist page: picture (TheAudioDB or the user's own, tap to change) over a coloured blur, then the albums.
+@interface TPArtistDetailController : UIViewController <UITableViewDataSource, UITableViewDelegate,
+                                                         TPChoiceSheetDelegate, UIImagePickerControllerDelegate,
+                                                         UINavigationControllerDelegate> {
     TPArtist *artist;
     NSString *backTitle;
     UITableView *table;
+    TPArtistHeaderView *headerView;   // owned by the table
 }
 - (id)initWithArtist:(TPArtist *)a backTitle:(NSString *)bt;
 @end

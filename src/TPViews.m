@@ -2,6 +2,7 @@
 #import "TPTheme.h"
 #import "TPArtwork.h"
 #import "TPPlayer.h"
+#import "TPArtistImages.h"
 #import <QuartzCore/QuartzCore.h>
 
 static UIFont *sFTitle, *sFSub, *sFRight, *sFNum, *sFGridTitle, *sFGridSub;
@@ -19,7 +20,7 @@ static void TPInitFonts(void) {
 #pragma mark - TPListRowView
 
 @implementation TPListRowView
-@synthesize artAlbum, title, subtitle, rightText, leftText, showArt, circleArt, playing, disclosure, highlighted, artSize, titleColor, translucent;
+@synthesize artAlbum, artistName, title, subtitle, rightText, leftText, showArt, circleArt, playing, disclosure, highlighted, artSize, titleColor, translucent;
 
 - (id)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -34,7 +35,7 @@ static void TPInitFonts(void) {
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [artAlbum release]; [title release]; [subtitle release]; [rightText release]; [leftText release]; [titleColor release];
+    [artAlbum release]; [artistName release]; [title release]; [subtitle release]; [rightText release]; [leftText release]; [titleColor release];
     [super dealloc];
 }
 
@@ -43,6 +44,7 @@ static void TPInitFonts(void) {
                playing:(BOOL)p disclosure:(BOOL)d {
     self.title = t; self.subtitle = sub; self.rightText = r; self.leftText = l;
     self.artAlbum = album;
+    self.artistName = nil;
     showArt = sa; circleArt = ci; artSize = as; playing = p; disclosure = d;
     [self setNeedsDisplay];
 }
@@ -61,10 +63,21 @@ static void TPInitFonts(void) {
 }
 
 - (void)didMoveToWindow {
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:TPArtworkDidLoadNotification object:nil];
-    if (self.window)
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artLoaded:)
-                                                     name:TPArtworkDidLoadNotification object:nil];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc removeObserver:self name:TPArtworkDidLoadNotification object:nil];
+    [nc removeObserver:self name:TPArtistListImageDidLoadNotification object:nil];
+    if (self.window) {
+        [nc addObserver:self selector:@selector(artLoaded:) name:TPArtworkDidLoadNotification object:nil];
+        [nc addObserver:self selector:@selector(artistPictureLoaded:) name:TPArtistListImageDidLoadNotification object:nil];
+        // a cover / picture may have finished loading while this row was off screen (another page on top): the
+        // notification was missed and the row still shows its empty placeholder, so draw it again now
+        if (showArt && (artistName || artAlbum)) [self setNeedsDisplay];
+    }
+}
+
+- (void)artistPictureLoaded:(NSNotification *)n {
+    NSString *name = [[n userInfo] objectForKey:@"name"];
+    if (showArt && artistName && name && [name caseInsensitiveCompare:artistName] == NSOrderedSame) [self setNeedsDisplay];
 }
 
 - (void)artLoaded:(NSNotification *)n {
@@ -100,14 +113,28 @@ static void TPInitFonts(void) {
         x = 52;
     } else if (showArt) {
         CGRect ar = CGRectMake(14, floorf((h - artSize) / 2), artSize, artSize);
-        if (artAlbum) {
+        // artist rows: the downloaded / chosen picture if one is on disk (never fetched from here). While it is being
+        // prepared the row shows the neutral empty circle, never the album cover (that would flash and then swap)
+        static UIColor *sEmpty = nil;
+        if (!sEmpty) sEmpty = [[UIColor colorWithWhite:0.14f alpha:1.0f] retain];
+        UIImage *artistImg = nil;
+        BOOL artistPending = NO;
+        if (artistName && circleArt) {
+            artistImg = [[TPArtistImages shared] listImageForArtist:artistName size:artSize];
+            artistPending = !artistImg && [[TPArtistImages shared] hasDiskPictureForArtist:artistName];
+        }
+        if (artistImg) {
+            [artistImg drawAtPoint:ar.origin];
+        } else if (artistPending) {
+            CGContextAddEllipseInRect(c, ar);
+            [sEmpty setFill];
+            CGContextFillPath(c);
+        } else if (artAlbum) {
             // pre-rendered at display size on the worker thread: scrolling only blits it
             UIImage *img = [[TPArtworkStore shared] smallForAlbum:artAlbum size:artSize circle:circleArt];
             if (img) {
                 [img drawAtPoint:ar.origin];
             } else {
-                static UIColor *sEmpty = nil;
-                if (!sEmpty) sEmpty = [[UIColor colorWithWhite:0.14f alpha:1.0f] retain];
                 if (circleArt) CGContextAddEllipseInRect(c, ar); else TPAddRoundedRect(c, ar, 4);
                 [sEmpty setFill];
                 CGContextFillPath(c);
@@ -249,9 +276,11 @@ static void TPInitFonts(void) {
 
 - (void)didMoveToWindow {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:TPArtworkDidLoadNotification object:nil];
-    if (self.window)
+    if (self.window) {
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artLoaded:)
                                                      name:TPArtworkDidLoadNotification object:nil];
+        [self setNeedsDisplay];      // covers that loaded while this row was off screen were missed
+    }
 }
 
 - (void)artLoaded:(NSNotification *)n {
@@ -905,9 +934,11 @@ static void TPInitFonts(void) {
 
 - (void)didMoveToWindow {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:TPArtworkDidLoadNotification object:nil];
-    if (self.window)
+    if (self.window) {
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artLoaded:)
                                                      name:TPArtworkDidLoadNotification object:nil];
+        [self setNeedsDisplay];      // the cover may have loaded while this tile was off screen
+    }
 }
 
 - (void)artLoaded:(NSNotification *)n {
@@ -948,4 +979,331 @@ static void TPInitFonts(void) {
     [[TPTheme textSecondary] set];
     [album.artist drawInRect:CGRectMake(0, side + 23, side, 16) withFont:sFGridSub lineBreakMode:UILineBreakModeTailTruncation];
 }
+@end
+
+#pragma mark - Artist page header
+
+static const CGFloat kArtistPhoto = 150.0f;
+static const CGFloat kArtistHeaderHeight = 274.0f;
+
+@implementation TPArtistHeaderView
+@synthesize photoButton, subtitleLabel, shuffleButton;
+
+- (id)initWithName:(NSString *)name width:(CGFloat)w {
+    if ((self = [super initWithFrame:CGRectMake(0, 0, w, kArtistHeaderHeight)])) {
+        self.backgroundColor = [TPTheme background];
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+
+        backdrop = [[UIImageView alloc] initWithFrame:self.bounds];
+        backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:backdrop];
+        [backdrop release];
+
+        photoButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+        photoButton.frame = CGRectMake((w - kArtistPhoto) / 2, 10, kArtistPhoto, kArtistPhoto);
+        photoButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+        photoButton.adjustsImageWhenHighlighted = YES;
+        [self addSubview:photoButton];
+        [photoButton release];
+
+        nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 168, w - 40, 34)];
+        nameLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        nameLabel.font = [TPTheme boldFont:26];
+        nameLabel.adjustsFontSizeToFitWidth = YES;
+        nameLabel.minimumFontSize = 16;
+        nameLabel.textAlignment = UITextAlignmentCenter;
+        nameLabel.textColor = [TPTheme textPrimary];
+        nameLabel.backgroundColor = [UIColor clearColor];
+        nameLabel.text = name;
+        [self addSubview:nameLabel];
+        [nameLabel release];
+
+        subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 204, w - 40, 16)];
+        subtitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        subtitleLabel.font = [TPTheme font:13];
+        subtitleLabel.textAlignment = UITextAlignmentCenter;
+        subtitleLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6f];
+        subtitleLabel.backgroundColor = [UIColor clearColor];
+        [self addSubview:subtitleLabel];
+        [subtitleLabel release];
+
+        shuffleButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+        shuffleButton.frame = CGRectMake((w - 110) / 2, 230, 110, 30);
+        shuffleButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+        shuffleButton.backgroundColor = [TPTheme accent];
+        shuffleButton.layer.cornerRadius = 15;
+        shuffleButton.titleLabel.font = [TPTheme boldFont:14];
+        [shuffleButton setTitle:@"Shuffle" forState:UIControlStateNormal];
+        [shuffleButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [shuffleButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
+        shuffleButton.imageEdgeInsets = UIEdgeInsetsMake(0, -6, 0, 0);
+        [self addSubview:shuffleButton];
+        [shuffleButton release];
+
+        [self setPicture:nil];
+    }
+    return self;
+}
+
+- (void)dealloc { [shownPicture release]; [super dealloc]; }
+
+- (void)setPicture:(UIImage *)square {
+    if (built && square == shownPicture) return;
+    built = YES;
+    [shownPicture release];
+    shownPicture = [square retain];
+    CGFloat sc = [[UIScreen mainScreen] scale];
+    if (sc < 1.0f) sc = 1.0f;
+    UIImage *photo = square ? [TPTheme bakedArt:square size:kArtistPhoto circle:YES radius:0 scale:sc]
+                            : [TPTheme placeholderArtistOfSize:kArtistPhoto scale:sc badge:YES];
+    [photoButton setImage:photo forState:UIControlStateNormal];
+    backdrop.image = [TPTheme blurredBackdropFromImage:square size:self.bounds.size];
+}
+@end
+
+#pragma mark - Choice sheet
+
+static const CGFloat kSheetRow = 52.0f;
+
+@implementation TPChoiceSheet
+@synthesize delegate;
+
+- (id)initWithTitle:(NSString *)title buttons:(NSArray *)buttons destructiveIndex:(NSInteger)destructive {
+    CGRect sb = [[UIScreen mainScreen] bounds];
+    if ((self = [super initWithFrame:sb])) {
+        self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.0f];
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        CGFloat W = sb.size.width, H = sb.size.height;
+
+        UIControl *dim = [[UIControl alloc] initWithFrame:self.bounds];   // tap outside = cancel
+        dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [dim addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:dim];
+        [dim release];
+
+        BOOL hasTitle = [title length] > 0;
+        CGFloat ph = (hasTitle ? 40 : 0) + kSheetRow * [buttons count] + 8 + kSheetRow;
+        panel = [[UIView alloc] initWithFrame:CGRectMake(0, H, W, ph)];
+        panel.backgroundColor = [TPTheme surface];
+        panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+        [self addSubview:panel];
+        [panel release];
+
+        CGFloat y = 0;
+        if (hasTitle) {
+            UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, W - 32, 40)];
+            t.text = title;
+            t.textAlignment = UITextAlignmentCenter;
+            t.font = [TPTheme font:13];
+            t.textColor = [TPTheme textSecondary];
+            t.backgroundColor = [UIColor clearColor];
+            t.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            [panel addSubview:t];
+            [t release];
+            y = 40;
+        }
+        for (NSUInteger i = 0; i < [buttons count]; i++) {
+            UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, y, W, 0.5f)];
+            line.backgroundColor = [TPTheme separator];
+            line.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            [panel addSubview:line];
+            [line release];
+            UIButton *b = [self rowButtonAt:y title:[buttons objectAtIndex:i] width:W
+                                      color:((NSInteger)i == destructive ? [TPTheme accent] : [TPTheme textPrimary]) bold:NO];
+            b.tag = 100 + (NSInteger)i;
+            [b addTarget:self action:@selector(rowTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [panel addSubview:b];
+            y += kSheetRow;
+        }
+        y += 8;
+        UIView *gap = [[UIView alloc] initWithFrame:CGRectMake(0, y - 8, W, 8)];
+        gap.backgroundColor = [TPTheme background];
+        gap.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [panel addSubview:gap];
+        [gap release];
+        UIButton *c = [self rowButtonAt:y title:@"Cancel" width:W color:[TPTheme textPrimary] bold:YES];
+        [c addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+        [panel addSubview:c];
+    }
+    return self;
+}
+
+- (UIButton *)rowButtonAt:(CGFloat)y title:(NSString *)t width:(CGFloat)w color:(UIColor *)col bold:(BOOL)bold {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, y, w, kSheetRow);
+    b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    b.titleLabel.font = bold ? [TPTheme boldFont:18] : [TPTheme font:18];
+    [b setTitle:t forState:UIControlStateNormal];
+    [b setTitleColor:col forState:UIControlStateNormal];
+    [b setBackgroundImage:nil forState:UIControlStateNormal];
+    b.showsTouchWhenHighlighted = YES;
+    return b;
+}
+
+- (void)showInView:(UIView *)host {
+    self.frame = host.bounds;
+    [host addSubview:self];
+    CGFloat H = self.bounds.size.height;
+    [UIView beginAnimations:nil context:NULL];
+    [UIView setAnimationDuration:0.22];
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55f];
+    CGRect pf = panel.frame;
+    pf.origin.y = H - pf.size.height;
+    panel.frame = pf;
+    [UIView commitAnimations];
+}
+
+- (void)finishWith:(NSInteger)index {
+    if (closing) return;
+    closing = YES;
+    id<TPChoiceSheetDelegate> d = delegate;
+    delegate = nil;
+    [self retain];                       // stay alive until the slide-out ends
+    CGFloat H = self.bounds.size.height;
+    [UIView beginAnimations:nil context:NULL];
+    [UIView setAnimationDuration:0.18];
+    [UIView setAnimationDelegate:self];
+    [UIView setAnimationDidStopSelector:@selector(slideOutDone)];
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.0f];
+    CGRect pf = panel.frame;
+    pf.origin.y = H;
+    panel.frame = pf;
+    [UIView commitAnimations];
+    [d choiceSheet:self didChoose:index];
+}
+
+- (void)slideOutDone {
+    [self removeFromSuperview];
+    [self release];
+}
+
+- (void)rowTapped:(UIButton *)b { [self finishWith:b.tag - 100]; }
+- (void)cancelTapped { [self finishWith:-1]; }
+@end
+
+#pragma mark - Album page header
+
+static const CGFloat kAlbumCover = 190.0f;
+
+@implementation TPAlbumHeaderView
+@synthesize title, artist, meta, topColor;
+
+- (id)initWithWidth:(CGFloat)w {
+    if ((self = [super initWithFrame:CGRectMake(0, 0, w, 338)])) {
+        TPInitFonts();
+        self.backgroundColor = [TPTheme background];
+        self.opaque = YES;
+        self.clearsContextBeforeDrawing = NO;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [artBaked release]; [artSource release]; [glow release]; [topColor release]; [title release]; [artist release]; [meta release];
+    [super dealloc];
+}
+
+- (void)setTarget:(id)t playAction:(SEL)play shuffleAction:(SEL)shuffle {
+    target = t; playAction = play; shuffleAction = shuffle;
+}
+
+- (void)setTitle:(NSString *)t { [title release]; title = [t copy]; [self setNeedsDisplay]; }
+- (void)setArtist:(NSString *)a { [artist release]; artist = [a copy]; [self setNeedsDisplay]; }
+- (void)setMeta:(NSString *)m { [meta release]; meta = [m copy]; [self setNeedsDisplay]; }
+
+- (void)setCover:(UIImage *)img { [self setCover:img tintImage:nil]; }
+
+- (void)setCover:(UIImage *)img tintImage:(UIImage *)tintImage {
+    if (!img) return;
+    if (img == artSource && (tintImage != nil) == hasTint) return;
+    // the glow: the cover's average colour, darkened and fading to black down the header (same look as Now Playing)
+    hasTint = (tintImage != nil);
+    [glow release]; glow = nil;
+    [topColor release]; topColor = nil;
+    if (hasTint) {
+        UIColor *tint = [TPArtworkStore averageColorOfImage:tintImage];
+        glow = [[TPTheme backgroundGradientWithColor:tint size:CGSizeMake(8, self.bounds.size.height)] retain];
+        const CGFloat *cc = CGColorGetComponents(tint.CGColor);
+        size_t nc = CGColorGetNumberOfComponents(tint.CGColor);
+        CGFloat k = 0.55f;                                  // the same darkening backgroundGradientWithColor: applies
+        topColor = [[UIColor colorWithRed:cc[0] * k green:(nc >= 3 ? cc[1] : cc[0]) * k blue:(nc >= 3 ? cc[2] : cc[0]) * k alpha:1] retain];
+    }
+    [artSource release];
+    artSource = [img retain];
+    CGFloat sc = [[UIScreen mainScreen] scale];
+    if (sc < 1.0f) sc = 1.0f;
+    [artBaked release];
+    artBaked = [[TPTheme bakedArt:img size:kAlbumCover circle:NO radius:8 scale:sc] retain];   // scaled + rounded once
+    [self setNeedsDisplay];
+}
+
+- (CGRect)pillRect:(int)which {
+    CGFloat w = self.bounds.size.width;
+    CGFloat bw = floorf((w - 14 * 3) / 2);
+    return CGRectMake(which == 1 ? 14 : 28 + bw, 286, bw, 42);
+}
+
+- (void)drawPill:(CGRect)r title:(NSString *)t icon:(TPIcon)icon filled:(BOOL)filled pressed:(BOOL)down {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    UIColor *bg = filled ? [TPTheme accent] : [TPTheme surfaceHighlight];
+    TPAddRoundedRect(c, r, 8);
+    [down ? [bg colorWithAlphaComponent:0.6f] : bg setFill];
+    CGContextFillPath(c);
+    UIColor *fg = filled ? [UIColor whiteColor] : [TPTheme accent];
+    if (down) fg = [fg colorWithAlphaComponent:0.7f];
+    UIFont *f = [TPTheme boldFont:15];
+    CGSize ts = [t sizeWithFont:f];
+    CGFloat x = r.origin.x + floorf((r.size.width - (18 + 8 + ts.width)) / 2);
+    [[TPTheme icon:icon size:18 color:(filled ? [UIColor whiteColor] : [TPTheme accent])]
+        drawAtPoint:CGPointMake(x, r.origin.y + floorf((r.size.height - 18) / 2))];
+    [fg set];
+    [t drawAtPoint:CGPointMake(x + 26, r.origin.y + floorf((r.size.height - ts.height) / 2)) withFont:f];
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat w = self.bounds.size.width;
+    [[TPTheme background] setFill];
+    CGContextFillRect(c, self.bounds);
+    if (glow) [glow drawInRect:self.bounds];
+    if (artBaked) [artBaked drawAtPoint:CGPointMake(floorf((w - kAlbumCover) / 2), 8)];
+    UILineBreakMode lb = UILineBreakModeTailTruncation;
+    [[TPTheme textPrimary] set];
+    [title drawInRect:CGRectMake(14, 206, w - 28, 26) withFont:[TPTheme boldFont:20] lineBreakMode:lb alignment:UITextAlignmentCenter];
+    [[TPTheme accent] set];
+    [artist drawInRect:CGRectMake(14, 233, w - 28, 22) withFont:[TPTheme font:16] lineBreakMode:lb alignment:UITextAlignmentCenter];
+    [[TPTheme textSecondary] set];
+    [meta drawInRect:CGRectMake(14, 257, w - 28, 16) withFont:[TPTheme font:12] lineBreakMode:lb alignment:UITextAlignmentCenter];
+    [self drawPill:[self pillRect:1] title:@"Play" icon:TPIconPlay filled:YES pressed:pressed == 1];
+    [self drawPill:[self pillRect:2] title:@"Shuffle" icon:TPIconShuffle filled:NO pressed:pressed == 2];
+}
+
+// Touch handling for the two pills (the view is a plain UIView, so it does it itself).
+- (int)pillAt:(CGPoint)p {
+    if (CGRectContainsPoint(CGRectInset([self pillRect:1], -4, -4), p)) return 1;
+    if (CGRectContainsPoint(CGRectInset([self pillRect:2], -4, -4), p)) return 2;
+    return 0;
+}
+- (void)setPressed:(int)p {
+    if (p == pressed) return;
+    pressed = p;
+    [self setNeedsDisplayInRect:CGRectMake(0, 280, self.bounds.size.width, 54)];
+}
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    [self setPressed:[self pillAt:[[touches anyObject] locationInView:self]]];
+}
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (pressed && [self pillAt:[[touches anyObject] locationInView:self]] != pressed) [self setPressed:0];
+}
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    int hit = [self pillAt:[[touches anyObject] locationInView:self]];
+    int was = pressed;
+    [self setPressed:0];
+    if (hit && hit == was && target) {
+        SEL a = (hit == 1) ? playAction : shuffleAction;
+        if (a) [target performSelector:a];
+    }
+}
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event { [self setPressed:0]; }
 @end
