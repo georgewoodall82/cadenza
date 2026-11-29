@@ -3,6 +3,7 @@
 #import "TPPlayer.h"
 #import "TPTheme.h"
 #import "TPLibrary.h"
+#import "TPArtwork.h"
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kTabH = 49;
@@ -22,13 +23,22 @@ static const CGFloat kMiniH = 58;
     return o == UIInterfaceOrientationPortrait;
 }
 
+- (UIStatusBarStyle)preferredStatusBarStyle { return [TPTheme statusBarStyle]; }     // iOS 7+
+
 - (void)loadView {
     CGRect f = [[UIScreen mainScreen] applicationFrame];
     UIView *v = [[UIView alloc] initWithFrame:f];
-    v.backgroundColor = [TPTheme background];
     self.view = v;
     [v release];
-    CGFloat W = f.size.width, H = f.size.height;
+    [self buildInterface];
+}
+
+// Everything that has a theme colour: built once at launch and again (from scratch) when the theme is switched.
+// Nothing is re-coloured in place, so normal use pays nothing for theming.
+- (void)buildInterface {
+    UIView *v = self.view;
+    v.backgroundColor = [TPTheme background];
+    CGFloat W = v.bounds.size.width, H = v.bounds.size.height;
 
     container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H - kTabH)];
     container.backgroundColor = [TPTheme background];
@@ -72,13 +82,80 @@ static const CGFloat kMiniH = 58;
     [nc addObserver:self selector:@selector(trackChanged) name:TPPlayerTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(stateChanged) name:TPPlayerStateChangedNotification object:nil];
     [nc addObserver:self selector:@selector(scanProgress:) name:TPLibraryScanProgressNotification object:nil];
+    [nc addObserver:self selector:@selector(themeChanged) name:TPThemeDidChangeNotification object:nil];
+    [self showSavedTab];
+}
 
-    // Open on Albums, or on Songs if the user was there last time.
+// Open on Albums, or on Songs if the user was there last time.
+- (void)showSavedTab {
     int last = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"TPLastTab"];
     if (last < 0 || last > 3) last = 0;
     [self selectTab:last];
     tabBar.selected = last;
     [self updateMiniVisibility];
+}
+
+#pragma mark - theme switch
+
+- (void)themeChanged {
+    UIView *v = self.view;
+    // the old look, as a picture that fades out over the new one
+    UIGraphicsBeginImageContextWithOptions(v.bounds.size, YES, 0);
+    [v.layer renderInContext:UIGraphicsGetCurrentContext()];
+    UIImage *old = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+
+    // Settings -> Theme was open: open it again afterwards so the check mark is seen moving
+    BOOL reopenPicker = NO;
+    id cur = (selectedTab >= 0 && selectedTab < 4) ? [tabControllers objectAtIndex:selectedTab] : nil;
+    if (selectedTab == 3 && [cur isKindOfClass:[UINavigationController class]])
+        reopenPicker = [[(UINavigationController *)cur topViewController] isKindOfClass:[TPThemeController class]];
+
+    [[TPArtworkStore shared] themeChanged];
+    if (nowPlaying) {
+        [nowPlaying.view removeFromSuperview];
+        [nowPlaying didHide];
+        [nowPlaying release];
+        nowPlaying = nil;
+    }
+    nowPlayingVisible = NO;
+    [miniTimer invalidate];
+    miniTimer = nil;
+    miniVisible = NO;
+
+    for (UIView *sv in [[v.subviews copy] autorelease]) [sv removeFromSuperview];
+    [tabControllers release];
+    tabControllers = nil;
+    container = nil; mini = nil; tabBar = nil; scanBar = nil;
+
+    v.window.backgroundColor = [TPTheme background];
+    [[UIApplication sharedApplication] setStatusBarStyle:[TPTheme statusBarStyle]];
+    [self buildInterface];
+    [self showSavedTab];
+    [self scanProgress:nil];
+    [self stateChanged];
+    if (reopenPicker) {
+        UINavigationController *nav = (UINavigationController *)[self controllerForTab:3];
+        TPThemeController *tc = [[TPThemeController alloc] initWithBackTitle:@"Settings"];
+        [nav pushViewController:tc animated:NO];
+        [tc release];
+    }
+
+    UIImageView *snap = [[UIImageView alloc] initWithImage:old];
+    snap.frame = v.bounds;
+    [v addSubview:snap];
+    [UIView beginAnimations:@"themeFade" context:snap];
+    [UIView setAnimationDuration:0.3];
+    [UIView setAnimationDelegate:self];
+    [UIView setAnimationDidStopSelector:@selector(themeFadeDone:finished:context:)];
+    snap.alpha = 0;
+    [UIView commitAnimations];
+}
+
+- (void)themeFadeDone:(NSString *)anim finished:(NSNumber *)f context:(void *)ctx {
+    UIView *snap = (UIView *)ctx;
+    [snap removeFromSuperview];
+    [snap release];
 }
 
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -223,6 +300,34 @@ static const CGFloat kMiniH = 58;
 }
 
 - (void)nowPlayingRequestsDismiss { [self hideNowPlaying]; }
+
+// Cover / artist tapped on the Now Playing sheet: slide it away and open the page on the matching tab, so Back goes to
+// that tab's list.
+- (void)openOnTab:(int)tab viewController:(UIViewController *)vc {
+    [self hideNowPlaying];
+    [self selectTab:tab];
+    tabBar.selected = tab;
+    UINavigationController *nav = (UINavigationController *)[self controllerForTab:tab];
+    [nav popToRootViewControllerAnimated:NO];
+    [nav pushViewController:vc animated:NO];
+}
+
+- (void)nowPlayingRequestsAlbum:(TPAlbum *)album {
+    if (!album) return;
+    TPAlbumDetailController *vc = [[TPAlbumDetailController alloc] initWithAlbum:album backTitle:@"Albums"];
+    [self openOnTab:0 viewController:vc];
+    [vc release];
+}
+
+- (void)nowPlayingRequestsArtistNamed:(NSString *)name {
+    TPArtist *found = nil;
+    for (TPArtist *a in [TPLibrary shared].artists)
+        if ([a.name caseInsensitiveCompare:name] == NSOrderedSame) { found = a; break; }
+    if (!found) return;
+    TPArtistDetailController *vc = [[TPArtistDetailController alloc] initWithArtist:found backTitle:@"Artists"];
+    [self openOnTab:1 viewController:vc];
+    [vc release];
+}
 
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];

@@ -21,8 +21,12 @@ Cadenza is a from-scratch player built for these devices. It was designed on the
   sample accuracy, so live albums and DJ mixes are seamless.
 * **Opus** (`.opus`) with a bundled libopus, **FLAC** (`.flac`, up to 24 bit / any sample rate) and **MP3**.
   Opus gives you CD-like quality at a fraction of the size, which matters when your iPod has 8 GB.
-* **Beautiful.** An Apple-Music-inspired dark interface with big artwork, a colour-tinted Now Playing sheet,
-  a scrubber, shuffle / repeat and an Up Next queue.
+* **Beautiful.** An Apple-Music-inspired interface with big artwork, a colour-tinted Now Playing sheet,
+  a scrubber, shuffle / repeat and an Up Next queue. Tap the cover on the Now Playing sheet to open the album, or the
+  artist name to open the artist.
+* **Themes.** *Apple Music Dark*, *Apple Music Light* and a glossy *Frutiger Aero* (Windows 7 style glass buttons, bars
+  and progress tubes). Pick one in Settings > Appearance > Theme. Themes cost nothing at run time, so they are as
+  smooth as the default on the 2G, and more are easy to add (see DEVELOPMENT.md).
 * **An Albums page made for big libraries.** Shelves of covers on top (*Recently Played*, *Recently Added*, *Discover*,
   *Heavy Rotation*, a throwback like *From the 90s*), a **Random** button that plays a random album, then your whole
   library as a cover grid or an indexed list with sticky letter headers, an A-Z / decade index, sorting and search.

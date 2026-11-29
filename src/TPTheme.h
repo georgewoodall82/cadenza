@@ -17,8 +17,34 @@ typedef enum {
     TPIconTabSongs,
     TPIconTabSettings,
     TPIconSearch,
-    TPIconQueue
+    TPIconQueue,
+    TPIconCheck
 } TPIcon;
+
+// Every colour a theme defines (the table is in TPThemeData.h). Add new ones before TPColorCount.
+typedef enum {
+    TPCBackground = 0, TPCSurface, TPCSurfaceHighlight, TPCSeparator,
+    TPCTextPrimary, TPCTextSecondary, TPCTextTertiary, TPCAccent,
+    TPCTabBar, TPCSectionHeader, TPCEmptyArt,
+    TPCHairline, TPCPressed, TPCTrack, TPCScrubTrack,         // translucent fills that sit on any background
+    TPCInk, TPCInk75, TPCInk60, TPCInk55, TPCInk50,           // text / icons drawn over the tinted Now Playing backdrop
+    TPCPlaceholderA, TPCPlaceholderB, TPCPlaceholderGlyph,    // cover placeholder
+    TPCArtistA, TPCArtistB, TPCArtistGlyph,                   // artist placeholder
+    TPColorCount
+} TPColorID;
+
+// Optional "glass" styling a theme can switch on (TPThemeDef.gloss). All of it is pre-rendered into small cached bitmaps
+// the first time it is needed, so drawing only blits them; themes with gloss = 0 never touch any of it.
+enum {
+    TPGlossButtons = 1,     // Play / Shuffle pills and the header buttons: glossy glass buttons
+    TPGlossBars    = 2,     // tab bar, mini player, section headers: glass gradient; selected tab gets a glow
+    TPGlossTracks  = 4,     // progress bars and the scrubber: glossy tubes with an orb knob
+    TPGlossOrbs    = 8      // play / pause as a glossy orb (mini player, Now Playing)
+};
+
+// Posted (main thread) after the active theme changed. TPRootController rebuilds the whole interface in response, so
+// views never have to re-colour themselves: they read the colours once when they are built, as they always did.
+extern NSString *const TPThemeDidChangeNotification;
 
 // Colours, fonts and pre-rendered vector icons. Everything is cached so the
 // drawing code on the scrolling path never allocates.
@@ -31,6 +57,43 @@ typedef enum {
 + (UIColor *)textSecondary;
 + (UIColor *)textTertiary;
 + (UIColor *)accent;
++ (UIColor *)tabBar;
++ (UIColor *)sectionHeader;
++ (UIColor *)emptyArt;            // tile shown while a cover is still loading
++ (UIColor *)hairline;
++ (UIColor *)pressedFill;
++ (UIColor *)trackFill;           // progress bar track
++ (UIColor *)scrubTrack;          // Now Playing scrubber track
++ (UIColor *)ink;                 // primary text/icons over the Now Playing backdrop (white in dark themes)
++ (UIColor *)ink75;
++ (UIColor *)ink60;
++ (UIColor *)ink55;
++ (UIColor *)ink50;
++ (UIColor *)color:(TPColorID)c;
+
+// Style of the active theme.
++ (BOOL)glossButtons;
++ (BOOL)glossBars;
++ (BOOL)glossTracks;
++ (BOOL)glossOrbs;
++ (CGFloat)pillRadius;                          // corner radius of the Play / Shuffle pills on album pages
+// Cached, main thread only (UIKit drawing contexts are used with the screen scale).
++ (UIImage *)glossImageSize:(CGSize)size radius:(CGFloat)radius color:(UIColor *)base pressed:(BOOL)pressed;   // glass button / orb
++ (UIImage *)glassBarSize:(CGSize)size color:(UIColor *)base;                                                  // opaque bar, lit from above
++ (UIImage *)tubeWidth:(CGFloat)w height:(CGFloat)h fill:(BOOL)fill;                                           // progress track / fill
++ (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s;                                     // glossy accent orb with a white icon
+
+// Themes. Switching is only done from Settings; everything else just reads the colours above (an array lookup).
++ (NSUInteger)themeCount;
++ (NSString *)themeNameAtIndex:(NSUInteger)i;
++ (NSUInteger)currentThemeIndex;
++ (void)selectThemeAtIndex:(NSUInteger)i;       // saves the choice and posts TPThemeDidChangeNotification
++ (NSInteger)generation;                         // bumped on every switch (worker threads use it to drop stale renders)
++ (UIStatusBarStyle)statusBarStyle;
++ (UIScrollViewIndicatorStyle)indicatorStyle;
++ (UIKeyboardAppearance)keyboardAppearance;
+// Backdrop behind Now Playing / album pages: the cover's average colour made to suit the theme (darkened or pastel).
++ (UIColor *)glowTopColorForTint:(UIColor *)tint;
 
 + (UIFont *)font:(CGFloat)size;
 + (UIFont *)boldFont:(CGFloat)size;

@@ -89,6 +89,14 @@
 - (id)initWithArtist:(TPArtist *)a backTitle:(NSString *)bt;
 @end
 
+// Settings -> Theme: one row per built-in theme (the list is TPThemeData.h), the current one ticked.
+@interface TPThemeController : UIViewController <UITableViewDataSource, UITableViewDelegate> {
+    NSString *backTitle;
+    UITableView *table;
+}
+- (id)initWithBackTitle:(NSString *)bt;
+@end
+
 @interface TPSettingsController : TPBaseController {
     NSMutableArray *rows;
     NSMutableDictionary *headerCache;

@@ -11,7 +11,7 @@
 @implementation TPAppDelegate
 
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
-    app.statusBarStyle = UIStatusBarStyleBlackOpaque;
+    app.statusBarStyle = [TPTheme statusBarStyle];
     window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     window.backgroundColor = [TPTheme background];
     root = [[TPRootController alloc] init];

@@ -127,7 +127,7 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
-    table.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    table.indicatorStyle = [TPTheme indicatorStyle];
     table.dataSource = self;
     table.delegate = self;
     [v addSubview:table];
@@ -1013,7 +1013,7 @@ static NSString *TPDecadeLabel(int year) {
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
-    table.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    table.indicatorStyle = [TPTheme indicatorStyle];
     table.dataSource = self;
     table.delegate = self;
     [v addSubview:table];
@@ -1137,7 +1137,7 @@ static NSString *TPDecadeLabel(int year) {
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.backgroundColor = [TPTheme background];
     table.separatorStyle = UITableViewCellSeparatorStyleNone;
-    table.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    table.indicatorStyle = [TPTheme indicatorStyle];
     table.dataSource = self;
     table.delegate = self;
     [v addSubview:table];
@@ -1281,6 +1281,68 @@ static NSString *TPDecadeLabel(int year) {
 }
 @end
 
+#pragma mark - Theme picker
+
+@implementation TPThemeController
+
+- (id)initWithBackTitle:(NSString *)bt {
+    if ((self = [super init])) backTitle = [bt copy];
+    return self;
+}
+- (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [backTitle release];
+    [super dealloc];
+}
+
+- (void)loadView {
+    CGRect f = [[UIScreen mainScreen] applicationFrame];
+    UIView *v = [[UIView alloc] initWithFrame:f];
+    v.backgroundColor = [TPTheme background];
+    self.view = v;
+    [v release];
+    CGFloat w = f.size.width;
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:w backTitle:backTitle];
+    bar.titleLabel.text = @"Theme";
+    bar.titleLabel.hidden = NO;
+    [bar.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:bar];
+    [bar release];
+
+    table = [[UITableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
+    table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    table.backgroundColor = [TPTheme background];
+    table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    table.indicatorStyle = [TPTheme indicatorStyle];
+    table.dataSource = self;
+    table.delegate = self;
+    [v addSubview:table];
+    [table release];
+}
+
+- (void)back { [self.navigationController popViewControllerAnimated:YES]; }
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (NSInteger)[TPTheme themeCount]; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 52; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TPListCell *cell = TPDequeueListCell(tv, @"theme");
+    cell.rowView.titleColor = nil;
+    [cell.rowView configureTitle:[TPTheme themeNameAtIndex:(NSUInteger)ip.row] subtitle:nil right:nil left:nil album:nil
+                         showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+    cell.rowView.checked = ((NSUInteger)ip.row == [TPTheme currentThemeIndex]);
+    return cell;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:NO];
+    if ((NSUInteger)ip.row == [TPTheme currentThemeIndex]) return;
+    // The switch rebuilds the whole interface, this page included: do it after this callback has returned.
+    [self performSelector:@selector(applyTheme:) withObject:[NSNumber numberWithInteger:ip.row] afterDelay:0];
+}
+- (void)applyTheme:(NSNumber *)index {
+    [TPTheme selectThemeAtIndex:(NSUInteger)[index integerValue]];     // last: this controller is gone afterwards
+}
+@end
+
 #pragma mark - Settings
 
 @implementation TPSettingsController
@@ -1334,6 +1396,8 @@ static NSString *TPSizeString(unsigned long long b) {
         [rows addObject:[self row:@"info" title:@"Background playback" sub:nil
                             right:multitasking ? @"Built in" : @"Not installed"]];
     }
+    [rows addObject:[self row:@"section" title:@"Appearance" sub:nil right:nil]];
+    [rows addObject:[self row:@"push" title:@"Theme" sub:@"theme" right:[TPTheme themeNameAtIndex:[TPTheme currentThemeIndex]]]];
     [rows addObject:[self row:@"section" title:@"Music Folders" sub:nil right:nil]];
     for (NSString *root in [TPLibrary scanRoots])
         [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
@@ -1347,7 +1411,7 @@ static NSString *TPSizeString(unsigned long long b) {
     [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
                         right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
     [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.2"]];
+    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.3"]];
     [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, Opus, FLAC"]];
 }
 
@@ -1405,6 +1469,10 @@ static NSString *TPSizeString(unsigned long long b) {
         cell.rowView.titleColor = [TPTheme accent];
         [cell.rowView configureTitle:title subtitle:nil right:[right length] ? right : nil left:nil album:nil
                              showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+    } else if ([type isEqualToString:@"push"]) {
+        cell.rowView.titleColor = nil;
+        [cell.rowView configureTitle:title subtitle:nil right:[right length] ? right : nil left:nil album:nil
+                             showArt:NO circle:NO artSize:0 playing:NO disclosure:YES];
     } else if ([type isEqualToString:@"path"]) {
         cell.rowView.titleColor = nil;
         [cell.rowView configureTitle:title subtitle:sub right:nil left:nil album:nil
@@ -1418,7 +1486,11 @@ static NSString *TPSizeString(unsigned long long b) {
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     NSDictionary *r = [rows objectAtIndex:ip.row];
-    if ([[r objectForKey:@"type"] isEqualToString:@"action"]) {
+    if ([[r objectForKey:@"type"] isEqualToString:@"push"]) {
+        TPThemeController *tc = [[TPThemeController alloc] initWithBackTitle:@"Settings"];
+        [self.navigationController pushViewController:tc animated:YES];
+        [tc release];
+    } else if ([[r objectForKey:@"type"] isEqualToString:@"action"]) {
         NSString *a = [r objectForKey:@"sub"];
         if ([a isEqualToString:@"rescan"]) {
             [[TPLibrary shared] rescan];

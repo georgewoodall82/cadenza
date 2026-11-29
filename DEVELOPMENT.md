@@ -70,6 +70,8 @@ src/                 app sources (prefix TP)
   TPHistory                         play counts + recent albums (NSUserDefaults) for the Albums shelves
   TPNowPlaying                      full-screen player + Up Next queue
   TPLockScreen                      MPNowPlayingInfoCenter (title/artist/album/cover/position), iOS 5+, MediaPlayer via dlopen. Square cover only: baking rounded corners (alpha) in was tried, iOS 9.3.5 flattens the transparency to white
+  TPThemeData.h                     the built-in themes: one `static const` block per theme (colours by TPColorID). To add a
+                                    theme, add a block there; Settings -> Theme lists whatever is in the table.
   TPViews, TPTheme                  flat self-drawing list rows, grid, scrubber, tab bar, vector icons (cached), TPProgressBar
                                     (scan progress: top strip in TPRootController, Settings row, empty state; TPLibrary.scanCount/scanTotal)
   TPLibrary, TPModels               background scan, binary-plist cache, track/album/artist indexes
@@ -95,6 +97,26 @@ layout/DEBIAN/       postinst (music folder, per-device service enable/remove, u
 
 Music folder on device: `/var/mobile/Media/Music` (+ app `Documents`). App is installed to `/Applications/Tempo.app`
 and runs as `mobile`, unsandboxed.
+
+## Themes
+
+Three themes today (Apple Music Dark = the original look, Apple Music Light, Frutiger Aero); the design allows many more
+at no cost.
+- Colours live in `TPThemeData.h` (plain const C data, no allocation until used). A theme's `UIColor`s are built the
+  first time it is selected and kept; the active palette is one pointer, so `[TPTheme background]` etc. stay an array
+  lookup. Nothing re-colours itself at runtime: views read colours when built, as before.
+- Never hardcode a colour in views: use a `TPColorID` token (add one to the enum + every theme block if a new role is
+  needed). Allowed exceptions: white on the accent colour (buttons), black dimming overlays on covers, the choice-sheet scrim.
+- Switching (`+selectThemeAtIndex:`) saves `TPThemeID` in NSUserDefaults and posts `TPThemeDidChangeNotification`;
+  `TPRootController -themeChanged` throws the whole UI away and rebuilds it (snapshot cross-fade, reopens Settings -> Theme),
+  and `TPArtworkStore -themeChanged` drops the album cards (they bake background/text colours in). `+generation` lets the
+  card worker discard a render that was started under the previous theme.
+- Per-theme non-colour settings: status bar style, scroll indicator, keyboard appearance, how the cover tint becomes a
+  backdrop (`glowScale/glowAdd` Now Playing + album page, `blurScale/blurAdd` artist page), the Play/Shuffle pill radius, and
+  `gloss` flags (`TPGlossButtons/Bars/Tracks/Orbs`). Glass is pre-rendered once into small cached bitmaps
+  (`glossImageSize:`, `glassBarSize:`, `tubeWidth:`, `orbIcon:` in TPTheme.m) and only blitted when drawing; flat themes never touch it.
+- The launch images (Resources/) are dark only; they cannot follow the theme.
+- Unverified on a device, like everything here: the iOS 7+ status bar style switch (`preferredStatusBarStyle` + `setStatusBarStyle:`).
 
 ## Background playback (tempod, iPod touch 2G only)
 

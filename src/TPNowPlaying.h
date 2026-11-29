@@ -1,8 +1,12 @@
 #import <UIKit/UIKit.h>
 #import "TPViews.h"
+#import "TPModels.h"
 
 @protocol TPNowPlayingDelegate <NSObject>
 - (void)nowPlayingRequestsDismiss;
+// Tapping the cover / the artist name: close the sheet and open that page.
+- (void)nowPlayingRequestsAlbum:(TPAlbum *)album;
+- (void)nowPlayingRequestsArtistNamed:(NSString *)name;
 @end
 
 // Full-screen player: big artwork, scrubber, transport controls.

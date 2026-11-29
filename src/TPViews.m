@@ -17,10 +17,23 @@ static void TPInitFonts(void) {
     sFGridSub = [[TPTheme font:12] retain];
 }
 
+// Header buttons (accent fill, capsule). Flat themes keep the plain coloured view the caller set up; glass themes swap
+// in pre-rendered glossy images instead.
+static void TPStyleAccentButton(UIButton *b) {
+    if (![TPTheme glossButtons]) return;
+    CGSize sz = b.frame.size;
+    b.backgroundColor = [UIColor clearColor];
+    b.layer.cornerRadius = 0;
+    [b setBackgroundImage:[TPTheme glossImageSize:sz radius:sz.height / 2 color:[TPTheme accent] pressed:NO] forState:UIControlStateNormal];
+    [b setBackgroundImage:[TPTheme glossImageSize:sz radius:sz.height / 2 color:[TPTheme accent] pressed:YES] forState:UIControlStateHighlighted];
+    [b setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.35f] forState:UIControlStateNormal];
+    b.titleLabel.shadowOffset = CGSizeMake(0, -1);
+}
+
 #pragma mark - TPListRowView
 
 @implementation TPListRowView
-@synthesize artAlbum, artistName, title, subtitle, rightText, leftText, showArt, circleArt, playing, disclosure, highlighted, artSize, titleColor, translucent;
+@synthesize artAlbum, artistName, title, subtitle, rightText, leftText, showArt, circleArt, playing, disclosure, checked, highlighted, artSize, titleColor, translucent;
 
 - (id)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -46,6 +59,7 @@ static void TPInitFonts(void) {
     self.artAlbum = album;
     self.artistName = nil;
     showArt = sa; circleArt = ci; artSize = as; playing = p; disclosure = d;
+    checked = NO;
     [self setNeedsDisplay];
 }
 
@@ -92,7 +106,7 @@ static void TPInitFonts(void) {
     if (translucent) {
         CGContextClearRect(c, b);
         if (highlighted) {
-            [[UIColor colorWithWhite:1 alpha:0.12f] setFill];
+            [[TPTheme pressedFill] setFill];
             CGContextFillRect(c, b);
         }
     } else {
@@ -115,8 +129,7 @@ static void TPInitFonts(void) {
         CGRect ar = CGRectMake(14, floorf((h - artSize) / 2), artSize, artSize);
         // artist rows: the downloaded / chosen picture if one is on disk (never fetched from here). While it is being
         // prepared the row shows the neutral empty circle, never the album cover (that would flash and then swap)
-        static UIColor *sEmpty = nil;
-        if (!sEmpty) sEmpty = [[UIColor colorWithWhite:0.14f alpha:1.0f] retain];
+        UIColor *sEmpty = [TPTheme emptyArt];
         UIImage *artistImg = nil;
         BOOL artistPending = NO;
         if (artistName && circleArt) {
@@ -160,6 +173,11 @@ static void TPInitFonts(void) {
         [ch drawAtPoint:CGPointMake(w - 14 - 12, (h - 14) / 2)];
         rightEdge -= 20;
     }
+    if (checked) {
+        UIImage *ck = [TPTheme icon:TPIconCheck size:18 color:[TPTheme accent]];
+        [ck drawAtPoint:CGPointMake(w - 14 - 18, (h - 18) / 2)];
+        rightEdge -= 26;
+    }
     if ([rightText length]) {
         [[TPTheme textSecondary] set];
         // as wide as the text needs (at least 52 so list columns line up), never more than 60% of the row
@@ -186,7 +204,7 @@ static void TPInitFonts(void) {
     }
 
     // hairline separator
-    [translucent ? [UIColor colorWithWhite:1 alpha:0.10f] : [TPTheme separator] setFill];
+    [translucent ? [TPTheme hairline] : [TPTheme separator] setFill];
     CGContextFillRect(c, CGRectMake(x, h - 1, w - x, 1));
 }
 @end
@@ -291,8 +309,7 @@ static void TPInitFonts(void) {
 // Scrolling only copies two ready-made bitmaps per row: the rounded cover, the title and the artist are all
 // rendered once, off the main thread (TPArtworkStore). Until a card is ready the tile is an empty rounded square.
 - (void)drawRect:(CGRect)rect {
-    static UIColor *sEmpty = nil;
-    if (!sEmpty) sEmpty = [[UIColor colorWithWhite:0.14f alpha:1.0f] retain];
+    UIColor *sEmpty = [TPTheme emptyArt];
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGRect b = self.bounds;
     [[TPTheme background] setFill];
@@ -371,7 +388,7 @@ static void TPInitFonts(void) {
 @synthesize text;
 - (id)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
-        self.backgroundColor = [UIColor colorWithRed:0.07f green:0.07f blue:0.08f alpha:1];
+        self.backgroundColor = [TPTheme sectionHeader];
         self.opaque = YES;
     }
     return self;
@@ -382,6 +399,7 @@ static void TPInitFonts(void) {
     [self setNeedsDisplay];
 }
 - (void)drawRect:(CGRect)r {
+    if ([TPTheme glossBars]) [[TPTheme glassBarSize:self.bounds.size color:[TPTheme sectionHeader]] drawAtPoint:CGPointZero];
     [[TPTheme textPrimary] set];
     [text drawInRect:CGRectMake(14, 4, 200, 20) withFont:[TPTheme boldFont:15] lineBreakMode:UILineBreakModeClip];
 }
@@ -422,6 +440,7 @@ static void TPInitFonts(void) {
         [actionButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [actionButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
         actionButton.imageEdgeInsets = UIEdgeInsetsMake(0, -6, 0, 0);
+        TPStyleAccentButton(actionButton);
         actionButton.hidden = YES;
         [self addSubview:actionButton];
         [actionButton release];
@@ -467,7 +486,7 @@ static void TPInitFonts(void) {
         field.autocorrectionType = UITextAutocorrectionTypeNo;
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
         field.returnKeyType = UIReturnKeyDone;
-        field.keyboardAppearance = UIKeyboardAppearanceAlert;
+        field.keyboardAppearance = [TPTheme keyboardAppearance];
         [self addSubview:field];
         [field release];
     }
@@ -481,11 +500,14 @@ static void TPInitFonts(void) {
 @synthesize progress;
 - (id)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
-        self.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.16f];
+        BOOL glass = [TPTheme glossTracks];
+        self.backgroundColor = glass ? [UIColor colorWithPatternImage:[TPTheme tubeWidth:4 height:f.size.height fill:NO]]
+                                     : [TPTheme trackFill];
         self.layer.cornerRadius = f.size.height / 2;
         self.clipsToBounds = YES;
         fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, f.size.height)];
-        fill.backgroundColor = [TPTheme accent];
+        fill.backgroundColor = glass ? [UIColor colorWithPatternImage:[TPTheme tubeWidth:4 height:f.size.height fill:YES]]
+                                     : [TPTheme accent];
         [self addSubview:fill];
         [fill release];
     }
@@ -657,13 +679,30 @@ static void TPInitFonts(void) {
     if (f > 1) f = 1;
     CGFloat th = dragging ? 6 : 4;
     CGRect track = CGRectMake(inset, (h - th) / 2, tw, th);
-    [[UIColor colorWithWhite:1 alpha:0.25f] setFill];
-    TPAddRoundedRect(c, track, th / 2);
-    CGContextFillPath(c);
+    BOOL glass = [TPTheme glossTracks];
     CGRect fill = track;
     fill.size.width = tw * f;
+    if (glass) {
+        // glossy tube + orb knob: pre-rendered, so a drag only blits
+        CGContextSaveGState(c);
+        TPAddRoundedRect(c, track, th / 2);
+        CGContextClip(c);
+        [[TPTheme tubeWidth:tw height:th fill:NO] drawAtPoint:track.origin];
+        if (fill.size.width > 0) {
+            CGContextClipToRect(c, fill);
+            [[TPTheme tubeWidth:tw height:th fill:YES] drawAtPoint:track.origin];
+        }
+        CGContextRestoreGState(c);
+        CGFloat kd = dragging ? 22 : 14;
+        [[TPTheme glossImageSize:CGSizeMake(kd, kd) radius:kd / 2 color:[TPTheme accent] pressed:NO]
+            drawAtPoint:CGPointMake(floorf(inset + tw * f - kd / 2), floorf((h - kd) / 2))];
+        return;
+    }
+    [[TPTheme scrubTrack] setFill];
+    TPAddRoundedRect(c, track, th / 2);
+    CGContextFillPath(c);
     if (fill.size.width > 0) {
-        [[UIColor whiteColor] setFill];
+        [[TPTheme ink] setFill];
         CGContextSaveGState(c);
         TPAddRoundedRect(c, track, th / 2);
         CGContextClip(c);
@@ -671,7 +710,7 @@ static void TPInitFonts(void) {
         CGContextRestoreGState(c);
     }
     CGFloat kd = dragging ? 18 : 10;
-    [[UIColor whiteColor] setFill];
+    [[TPTheme ink] setFill];
     CGContextFillEllipseInRect(c, CGRectMake(inset + tw * f - kd / 2, (h - kd) / 2, kd, kd));
 }
 @end
@@ -686,7 +725,7 @@ static void TPInitFonts(void) {
         titles = [t retain];
         icons = [i retain];
         pressed = -1;
-        self.backgroundColor = [UIColor colorWithRed:0.055f green:0.055f blue:0.063f alpha:1];
+        self.backgroundColor = [TPTheme tabBar];
         self.opaque = YES;
         self.clearsContextBeforeDrawing = NO;
     }
@@ -703,12 +742,23 @@ static void TPInitFonts(void) {
 - (void)drawRect:(CGRect)rect {
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGRect b = self.bounds;
-    [self.backgroundColor setFill];
-    CGContextFillRect(c, b);
-    [[TPTheme separator] setFill];
-    CGContextFillRect(c, CGRectMake(0, 0, b.size.width, 1));
+    BOOL glass = [TPTheme glossBars];
+    if (glass) {
+        [[TPTheme glassBarSize:b.size color:[TPTheme tabBar]] drawAtPoint:CGPointZero];
+    } else {
+        [self.backgroundColor setFill];
+        CGContextFillRect(c, b);
+        [[TPTheme separator] setFill];
+        CGContextFillRect(c, CGRectMake(0, 0, b.size.width, 1));
+    }
     int n = (int)[titles count];
     CGFloat tw = b.size.width / n;
+    if (glass && selected >= 0 && selected < n) {
+        // the selected tab glows: a faint accent glass pill behind it
+        CGSize gs = CGSizeMake(floorf(tw - 14), 41);
+        [[TPTheme glossImageSize:gs radius:10 color:[TPTheme accent] pressed:NO]
+            drawAtPoint:CGPointMake(floorf(tw * selected + 7), 5) blendMode:kCGBlendModeNormal alpha:0.28f];
+    }
     UIFont *font = [TPTheme font:10];
     for (int i = 0; i < n; i++) {
         BOOL sel = (i == selected);
@@ -759,7 +809,7 @@ static void TPInitFonts(void) {
         nextButton.frame = CGRectMake(w - 52, 8, 44, 42);
         nextButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
         nextButton.showsTouchWhenHighlighted = YES;
-        [nextButton setImage:[TPTheme icon:TPIconNext size:26 color:[UIColor whiteColor]] forState:UIControlStateNormal];
+        [nextButton setImage:[TPTheme icon:TPIconNext size:26 color:[TPTheme textPrimary]] forState:UIControlStateNormal];
         [nextButton addTarget:self action:@selector(nextTapped) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:nextButton];
         [nextButton release];
@@ -788,8 +838,11 @@ static void TPInitFonts(void) {
 
 - (void)refresh {
     BOOL playing = [[TPPlayer shared] isPlaying];
-    [playButton setImage:[TPTheme icon:(playing ? TPIconPause : TPIconPlay) size:26 color:[UIColor whiteColor]]
-                forState:UIControlStateNormal];
+    if ([TPTheme glossOrbs])
+        [playButton setImage:[TPTheme orbIcon:(playing ? TPIconPause : TPIconPlay) diameter:38 iconSize:22] forState:UIControlStateNormal];
+    else
+        [playButton setImage:[TPTheme icon:(playing ? TPIconPause : TPIconPlay) size:26 color:[TPTheme textPrimary]]
+                    forState:UIControlStateNormal];
     [self setNeedsDisplay];
     [self updateProgress];
 }
@@ -809,10 +862,14 @@ static void TPInitFonts(void) {
 - (void)drawRect:(CGRect)rect {
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGRect b = self.bounds;
-    [[TPTheme surface] setFill];
-    CGContextFillRect(c, b);
+    if ([TPTheme glossBars]) {
+        [[TPTheme glassBarSize:b.size color:[TPTheme surface]] drawAtPoint:CGPointZero];
+    } else {
+        [[TPTheme surface] setFill];
+        CGContextFillRect(c, b);
+    }
     // progress strip
-    [[UIColor colorWithWhite:1 alpha:0.10f] setFill];
+    [[TPTheme hairline] setFill];
     CGContextFillRect(c, CGRectMake(0, 0, b.size.width, 2));
     [[TPTheme accent] setFill];
     CGContextFillRect(c, CGRectMake(0, 0, b.size.width * progress, 2));
@@ -952,8 +1009,7 @@ static void TPInitFonts(void) {
 }
 
 - (void)drawRect:(CGRect)rect {
-    static UIColor *sEmpty = nil;
-    if (!sEmpty) sEmpty = [[UIColor colorWithWhite:0.14f alpha:1.0f] retain];
+    UIColor *sEmpty = [TPTheme emptyArt];
     CGContextRef c = UIGraphicsGetCurrentContext();
     [[TPTheme background] setFill];
     CGContextFillRect(c, self.bounds);
@@ -1022,7 +1078,7 @@ static const CGFloat kArtistHeaderHeight = 274.0f;
         subtitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         subtitleLabel.font = [TPTheme font:13];
         subtitleLabel.textAlignment = UITextAlignmentCenter;
-        subtitleLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6f];
+        subtitleLabel.textColor = [TPTheme ink60];
         subtitleLabel.backgroundColor = [UIColor clearColor];
         [self addSubview:subtitleLabel];
         [subtitleLabel release];
@@ -1033,6 +1089,7 @@ static const CGFloat kArtistHeaderHeight = 274.0f;
         shuffleButton.backgroundColor = [TPTheme accent];
         shuffleButton.layer.cornerRadius = 15;
         shuffleButton.titleLabel.font = [TPTheme boldFont:14];
+        TPStyleAccentButton(shuffleButton);
         [shuffleButton setTitle:@"Shuffle" forState:UIControlStateNormal];
         [shuffleButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [shuffleButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
@@ -1217,17 +1274,14 @@ static const CGFloat kAlbumCover = 190.0f;
 - (void)setCover:(UIImage *)img tintImage:(UIImage *)tintImage {
     if (!img) return;
     if (img == artSource && (tintImage != nil) == hasTint) return;
-    // the glow: the cover's average colour, darkened and fading to black down the header (same look as Now Playing)
+    // the glow: the cover's average colour, themed (darkened / pastel) and fading to the page colour down the header (same look as Now Playing)
     hasTint = (tintImage != nil);
     [glow release]; glow = nil;
     [topColor release]; topColor = nil;
     if (hasTint) {
         UIColor *tint = [TPArtworkStore averageColorOfImage:tintImage];
         glow = [[TPTheme backgroundGradientWithColor:tint size:CGSizeMake(8, self.bounds.size.height)] retain];
-        const CGFloat *cc = CGColorGetComponents(tint.CGColor);
-        size_t nc = CGColorGetNumberOfComponents(tint.CGColor);
-        CGFloat k = 0.55f;                                  // the same darkening backgroundGradientWithColor: applies
-        topColor = [[UIColor colorWithRed:cc[0] * k green:(nc >= 3 ? cc[1] : cc[0]) * k blue:(nc >= 3 ? cc[2] : cc[0]) * k alpha:1] retain];
+        topColor = [[TPTheme glowTopColorForTint:tint] retain];   // what the gradient starts with, for the bar above it
     }
     [artSource release];
     artSource = [img retain];
@@ -1247,9 +1301,13 @@ static const CGFloat kAlbumCover = 190.0f;
 - (void)drawPill:(CGRect)r title:(NSString *)t icon:(TPIcon)icon filled:(BOOL)filled pressed:(BOOL)down {
     CGContextRef c = UIGraphicsGetCurrentContext();
     UIColor *bg = filled ? [TPTheme accent] : [TPTheme surfaceHighlight];
-    TPAddRoundedRect(c, r, 8);
-    [down ? [bg colorWithAlphaComponent:0.6f] : bg setFill];
-    CGContextFillPath(c);
+    if ([TPTheme glossButtons]) {
+        [[TPTheme glossImageSize:r.size radius:[TPTheme pillRadius] color:bg pressed:down] drawAtPoint:r.origin];
+    } else {
+        TPAddRoundedRect(c, r, [TPTheme pillRadius]);
+        [down ? [bg colorWithAlphaComponent:0.6f] : bg setFill];
+        CGContextFillPath(c);
+    }
     UIColor *fg = filled ? [UIColor whiteColor] : [TPTheme accent];
     if (down) fg = [fg colorWithAlphaComponent:0.7f];
     UIFont *f = [TPTheme boldFont:15];

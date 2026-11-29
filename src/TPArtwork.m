@@ -205,6 +205,11 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
     [smallCache removeAllObjects];
 }
 
+- (void)themeChanged {
+    [cardCache removeAllObjects];
+    [smallCache removeAllObjects];
+}
+
 - (void)clearDiskCache {
     NSFileManager *fm = [NSFileManager defaultManager];
     for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:NULL])
@@ -339,11 +344,14 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
 }
 
 - (void)buildCard:(NSDictionary *)req art:(UIImage *)art {
+    // A theme switch while this is being drawn would leave a card in the old colours in the cache: drop it instead
+    // (the views ask again when the finished-notification redraws them).
+    NSInteger gen = [TPTheme generation];
     if ([[req objectForKey:@"small"] boolValue]) {
         UIImage *s = [TPTheme bakedArt:art size:[[req objectForKey:@"side"] floatValue]
                                 circle:[[req objectForKey:@"circle"] boolValue]
                                 radius:([[req objectForKey:@"side"] floatValue] >= 80 ? 6 : 4) scale:scale];
-        if (s) [smallCache setObject:s forKey:[req objectForKey:@"key"]];
+        if (s && gen == [TPTheme generation]) [smallCache setObject:s forKey:[req objectForKey:@"key"]];
         return;
     }
     UIImage *img = [TPAlbumGridRowView renderCardWithArt:art
@@ -351,7 +359,7 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
                                                   artist:[req objectForKey:@"artist"]
                                                     side:[[req objectForKey:@"side"] floatValue]
                                                    scale:scale];
-    if (img) [cardCache setObject:img forKey:[req objectForKey:@"album"]];
+    if (img && gen == [TPTheme generation]) [cardCache setObject:img forKey:[req objectForKey:@"album"]];
 }
 
 - (void)finishMissing:(NSString *)key albumKey:(NSString *)albumKey {

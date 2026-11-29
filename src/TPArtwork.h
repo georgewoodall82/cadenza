@@ -40,6 +40,9 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px);
 - (BOOL)albumHasNoArtwork:(TPAlbum *)album;
 
 - (void)purgeMemory;
+// After a theme switch: drops the derived images (album cards carry the theme's colours, list art may carry its
+// placeholder). Covers still in the thumbnail cache are not reloaded from disk.
+- (void)themeChanged;
 - (void)clearDiskCache;
 - (unsigned long long)diskCacheSize;
 

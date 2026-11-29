@@ -1,4 +1,7 @@
 #import "TPTheme.h"
+#import "TPThemeData.h"
+
+NSString *const TPThemeDidChangeNotification = @"TPThemeDidChange";
 
 void TPAddRoundedRect(CGContextRef ctx, CGRect r, CGFloat radius) {
     CGFloat minx = CGRectGetMinX(r), midx = CGRectGetMidX(r), maxx = CGRectGetMaxX(r);
@@ -11,36 +14,239 @@ void TPAddRoundedRect(CGContextRef ctx, CGRect r, CGFloat radius) {
     CGContextClosePath(ctx);
 }
 
-static UIColor *sColors[8];
 static NSMutableDictionary *sIconCache = nil;
+static NSMutableDictionary *sGlossCache = nil;      // glass images, main thread only
 
-static UIColor *TPRGB(int r, int g, int b) {
-    return [UIColor colorWithRed:r / 255.0f green:g / 255.0f blue:b / 255.0f alpha:1.0f];
+// Each theme's UIColors are built the first time it is selected and then kept for good (a handful of small objects),
+// so switching is one pointer assignment and worker threads that are mid-render never hold a freed colour.
+static UIColor **sPalettes[kThemeCount];
+static UIColor **sColors = NULL;        // the active theme's palette, indexed by TPColorID
+static int sCurrent = 0;
+static NSInteger sGeneration = 0;
+
+static NSString *const kThemeDefaultsKey = @"TPThemeID";
+
+static UIColor **TPPaletteFor(int idx) {
+    if (!sPalettes[idx]) {
+        UIColor **p = (UIColor **)calloc(TPColorCount, sizeof(UIColor *));
+        for (int i = 0; i < TPColorCount; i++) {
+            const TPColorSpec *c = &kThemes[idx].c[i];
+            p[i] = [[UIColor colorWithRed:c->r / 255.0f green:c->g / 255.0f blue:c->b / 255.0f alpha:c->a] retain];
+        }
+        sPalettes[idx] = p;
+    }
+    return sPalettes[idx];
+}
+
+// r,g,b,a (0..1) of a colour of the active theme, for gradients and raw CGContext colour calls.
+static void TPComps(TPColorID id, CGFloat out[4]) {
+    const TPColorSpec *c = &kThemes[sCurrent].c[id];
+    out[0] = c->r / 255.0f; out[1] = c->g / 255.0f; out[2] = c->b / 255.0f; out[3] = c->a;
 }
 
 @implementation TPTheme
 
 + (void)initialize {
     if (self != [TPTheme class]) return;
-    sColors[0] = [TPRGB(0, 0, 0) retain];          // background
-    sColors[1] = [TPRGB(28, 28, 30) retain];       // surface
-    sColors[2] = [TPRGB(44, 44, 46) retain];       // highlight
-    sColors[3] = [TPRGB(38, 38, 40) retain];       // separator
-    sColors[4] = [TPRGB(255, 255, 255) retain];    // primary text
-    sColors[5] = [TPRGB(142, 142, 147) retain];    // secondary text
-    sColors[6] = [TPRGB(99, 99, 102) retain];      // tertiary text
-    sColors[7] = [TPRGB(250, 45, 72) retain];      // accent
     sIconCache = [[NSMutableDictionary alloc] init];
+    sGlossCache = [[NSMutableDictionary alloc] init];
+    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:kThemeDefaultsKey];
+    sCurrent = 0;
+    if (saved) {
+        for (int i = 0; i < kThemeCount; i++)
+            if (strcmp(kThemes[i].ident, [saved UTF8String]) == 0) { sCurrent = i; break; }
+    }
+    sColors = TPPaletteFor(sCurrent);
 }
 
-+ (UIColor *)background { return sColors[0]; }
-+ (UIColor *)surface { return sColors[1]; }
-+ (UIColor *)surfaceHighlight { return sColors[2]; }
-+ (UIColor *)separator { return sColors[3]; }
-+ (UIColor *)textPrimary { return sColors[4]; }
-+ (UIColor *)textSecondary { return sColors[5]; }
-+ (UIColor *)textTertiary { return sColors[6]; }
-+ (UIColor *)accent { return sColors[7]; }
++ (UIColor *)color:(TPColorID)c { return sColors[c]; }
++ (UIColor *)background { return sColors[TPCBackground]; }
++ (UIColor *)surface { return sColors[TPCSurface]; }
++ (UIColor *)surfaceHighlight { return sColors[TPCSurfaceHighlight]; }
++ (UIColor *)separator { return sColors[TPCSeparator]; }
++ (UIColor *)textPrimary { return sColors[TPCTextPrimary]; }
++ (UIColor *)textSecondary { return sColors[TPCTextSecondary]; }
++ (UIColor *)textTertiary { return sColors[TPCTextTertiary]; }
++ (UIColor *)accent { return sColors[TPCAccent]; }
++ (UIColor *)tabBar { return sColors[TPCTabBar]; }
++ (UIColor *)sectionHeader { return sColors[TPCSectionHeader]; }
++ (UIColor *)emptyArt { return sColors[TPCEmptyArt]; }
++ (UIColor *)hairline { return sColors[TPCHairline]; }
++ (UIColor *)pressedFill { return sColors[TPCPressed]; }
++ (UIColor *)trackFill { return sColors[TPCTrack]; }
++ (UIColor *)scrubTrack { return sColors[TPCScrubTrack]; }
++ (UIColor *)ink { return sColors[TPCInk]; }
++ (UIColor *)ink75 { return sColors[TPCInk75]; }
++ (UIColor *)ink60 { return sColors[TPCInk60]; }
++ (UIColor *)ink55 { return sColors[TPCInk55]; }
++ (UIColor *)ink50 { return sColors[TPCInk50]; }
+
+#pragma mark - glass styling
+
+static void TPRGBOf(UIColor *col, CGFloat out[3]) {
+    const CGFloat *cc = CGColorGetComponents(col.CGColor);
+    size_t n = CGColorGetNumberOfComponents(col.CGColor);
+    out[0] = cc[0]; out[1] = n >= 3 ? cc[1] : cc[0]; out[2] = n >= 3 ? cc[2] : cc[0];
+}
+// c moved t of the way towards `target` (1 = white, 0 = black)
+static void TPMix(const CGFloat c[3], CGFloat t, CGFloat target, CGFloat out[3]) {
+    for (int i = 0; i < 3; i++) out[i] = c[i] + (target - c[i]) * t;
+}
+static void TPVGradient(CGContextRef ctx, CGRect r, CGFloat r1, CGFloat g1, CGFloat b1, CGFloat a1,
+                        CGFloat r2, CGFloat g2, CGFloat b2, CGFloat a2) {
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[8] = {r1, g1, b1, a1, r2, g2, b2, a2};
+    CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, r);
+    CGContextDrawLinearGradient(ctx, g, CGPointMake(0, CGRectGetMinY(r)), CGPointMake(0, CGRectGetMaxY(r)), 0);
+    CGContextRestoreGState(ctx);
+    CGGradientRelease(g);
+    CGColorSpaceRelease(cs);
+}
+
++ (BOOL)glossButtons { return (kThemes[sCurrent].gloss & TPGlossButtons) != 0; }
++ (BOOL)glossBars { return (kThemes[sCurrent].gloss & TPGlossBars) != 0; }
++ (BOOL)glossTracks { return (kThemes[sCurrent].gloss & TPGlossTracks) != 0; }
++ (BOOL)glossOrbs { return (kThemes[sCurrent].gloss & TPGlossOrbs) != 0; }
++ (CGFloat)pillRadius { return kThemes[sCurrent].pillRadius; }
+
+// Glass button / orb: light-to-dark body, soft glow along the bottom, a bright gloss over the top half, a dark outline
+// and a white inner line. radius >= half the height gives a capsule (or a circle when the image is square).
++ (UIImage *)glossImageSize:(CGSize)sz radius:(CGFloat)r color:(UIColor *)base pressed:(BOOL)down {
+    CGFloat b[3];
+    TPRGBOf(base, b);
+    NSString *key = [NSString stringWithFormat:@"b%d-%.0fx%.0f-%.0f-%.3f,%.3f,%.3f", down, sz.width, sz.height, r, b[0], b[1], b[2]];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    CGFloat w = sz.width, h = sz.height;
+    if (r > h / 2) r = h / 2;
+    if (r > w / 2) r = w / 2;
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect all = CGRectMake(0, 0, w, h);
+    CGFloat t[3], u[3], line[3];
+    TPMix(b, 0.28f, 1.0f, t);
+    TPMix(b, 0.14f, 0.0f, u);
+    if (down) { TPMix(t, 0.22f, 0.0f, t); TPMix(u, 0.22f, 0.0f, u); }
+    CGContextSaveGState(c);
+    TPAddRoundedRect(c, CGRectInset(all, 0.5f, 0.5f), r - 0.5f);
+    CGContextClip(c);
+    TPVGradient(c, all, t[0], t[1], t[2], 1, u[0], u[1], u[2], 1);
+    TPVGradient(c, CGRectMake(0, h * 0.60f, w, h * 0.40f), 1, 1, 1, 0, 1, 1, 1, down ? 0.10f : 0.30f);   // bottom glow
+    CGContextRestoreGState(c);
+    CGRect gr = CGRectMake(1.5f, 1.5f, w - 3, h * 0.5f - 1.5f);                                                // gloss
+    CGContextSaveGState(c);
+    TPAddRoundedRect(c, gr, MIN(r - 1.5f, gr.size.height / 2));
+    CGContextClip(c);
+    TPVGradient(c, gr, 1, 1, 1, down ? 0.30f : 0.68f, 1, 1, 1, down ? 0.06f : 0.16f);
+    CGContextRestoreGState(c);
+    CGContextSetLineWidth(c, 1);
+    TPMix(b, 0.50f, 0.0f, line);
+    CGContextSetRGBStrokeColor(c, line[0], line[1], line[2], 0.95f);
+    TPAddRoundedRect(c, CGRectInset(all, 0.5f, 0.5f), r - 0.5f);
+    CGContextStrokePath(c);
+    CGContextSetRGBStrokeColor(c, 1, 1, 1, down ? 0.20f : 0.45f);
+    TPAddRoundedRect(c, CGRectInset(all, 1.5f, 1.5f), MAX(r - 1.5f, 0));
+    CGContextStrokePath(c);
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+// Opaque glass bar: lighter at the top with a gloss over the upper half, a separator line and a bright line below it.
++ (UIImage *)glassBarSize:(CGSize)sz color:(UIColor *)base {
+    CGFloat b[3];
+    TPRGBOf(base, b);
+    NSString *key = [NSString stringWithFormat:@"bar-%.0fx%.0f-%.3f,%.3f,%.3f", sz.width, sz.height, b[0], b[1], b[2]];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIGraphicsBeginImageContextWithOptions(sz, YES, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat w = sz.width, h = sz.height, t[3], u[3];
+    TPMix(b, 0.45f, 1.0f, t);
+    TPMix(b, 0.06f, 0.0f, u);
+    TPVGradient(c, CGRectMake(0, 0, w, h), t[0], t[1], t[2], 1, u[0], u[1], u[2], 1);
+    TPVGradient(c, CGRectMake(0, 0, w, h * 0.5f), 1, 1, 1, 0.34f, 1, 1, 1, 0.06f);
+    TPComps(TPCSeparator, u);
+    CGContextSetRGBFillColor(c, u[0], u[1], u[2], 1);
+    CGContextFillRect(c, CGRectMake(0, 0, w, 1));
+    CGContextSetRGBFillColor(c, 1, 1, 1, 0.75f);
+    CGContextFillRect(c, CGRectMake(0, 1, w, 1));
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+// Progress tube (the caller clips it to a capsule): the track is shaded darker at the top, the fill is the accent colour
+// with a gloss. Also used 4 pt wide as a tiling pattern for UIView backgrounds.
++ (UIImage *)tubeWidth:(CGFloat)w height:(CGFloat)h fill:(BOOL)fill {
+    NSString *key = [NSString stringWithFormat:@"tube%d-%.0fx%.0f-%d", fill, w, h, sCurrent];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect all = CGRectMake(0, 0, w, h);
+    if (fill) {
+        CGFloat b[3], t[3], u[3];
+        TPRGBOf([TPTheme accent], b);
+        TPMix(b, 0.30f, 1.0f, t);
+        TPMix(b, 0.10f, 0.0f, u);
+        TPVGradient(c, all, t[0], t[1], t[2], 1, u[0], u[1], u[2], 1);
+        TPVGradient(c, CGRectMake(0, 0, w, h * 0.5f), 1, 1, 1, 0.50f, 1, 1, 1, 0.08f);
+    } else {
+        CGFloat k[4];
+        TPComps(TPCScrubTrack, k);
+        CGFloat a = k[3] * 1.5f > 1 ? 1 : k[3] * 1.5f;
+        TPVGradient(c, all, k[0], k[1], k[2], a, k[0], k[1], k[2], k[3] * 0.6f);
+    }
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s {
+    NSString *key = [NSString stringWithFormat:@"orb%d-%.0f-%.0f-%d", (int)icon, d, s, sCurrent];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    UIImage *orb = [TPTheme glossImageSize:CGSizeMake(d, d) radius:d / 2 color:[TPTheme accent] pressed:NO];
+    UIImage *glyph = [TPTheme icon:icon size:s color:[UIColor whiteColor]];
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(d, d), NO, 0);
+    [orb drawAtPoint:CGPointZero];
+    CGFloat nudge = (icon == TPIconPlay) ? s * 0.04f : 0;       // the triangle's weight sits left of its box
+    [glyph drawAtPoint:CGPointMake((d - s) / 2 + nudge, (d - s) / 2)];
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
+#pragma mark - theme selection
+
++ (NSUInteger)themeCount { return (NSUInteger)kThemeCount; }
++ (NSString *)themeNameAtIndex:(NSUInteger)i {
+    if (i >= (NSUInteger)kThemeCount) return @"";
+    return [NSString stringWithUTF8String:kThemes[i].name];
+}
++ (NSUInteger)currentThemeIndex { return (NSUInteger)sCurrent; }
++ (NSInteger)generation { return sGeneration; }
++ (UIStatusBarStyle)statusBarStyle { return (UIStatusBarStyle)kThemes[sCurrent].statusBar; }
++ (UIScrollViewIndicatorStyle)indicatorStyle { return (UIScrollViewIndicatorStyle)kThemes[sCurrent].indicator; }
++ (UIKeyboardAppearance)keyboardAppearance { return (UIKeyboardAppearance)kThemes[sCurrent].keyboard; }
+
++ (void)selectThemeAtIndex:(NSUInteger)i {
+    if (i >= (NSUInteger)kThemeCount || (int)i == sCurrent) return;
+    sCurrent = (int)i;
+    sColors = TPPaletteFor(sCurrent);
+    sGeneration++;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setObject:[NSString stringWithUTF8String:kThemes[i].ident] forKey:kThemeDefaultsKey];
+    [d synchronize];
+    [[NSNotificationCenter defaultCenter] postNotificationName:TPThemeDidChangeNotification object:nil];
+}
 
 + (UIFont *)font:(CGFloat)size {
     UIFont *f = [UIFont fontWithName:@"HelveticaNeue" size:size];
@@ -214,6 +420,13 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
             CGContextStrokePath(c);
             break;
         }
+        case TPIconCheck:
+            CGContextSetLineWidth(c, s * 0.12f);
+            CGContextMoveToPoint(c, s * 0.14f, s * 0.54f);
+            CGContextAddLineToPoint(c, s * 0.40f, s * 0.78f);
+            CGContextAddLineToPoint(c, s * 0.86f, s * 0.22f);
+            CGContextStrokePath(c);
+            break;
         case TPIconQueue: {
             CGContextSetLineWidth(c, s * 0.085f);
             for (int i = 0; i < 3; i++) {
@@ -244,19 +457,22 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
 }
 
 + (UIImage *)placeholderArtOfSize:(CGFloat)size {
-    NSString *key = [NSString stringWithFormat:@"ph-%.0f", size];
+    NSString *key = [NSString stringWithFormat:@"ph-%d-%.0f", sCurrent, size];   // per theme: the cache is never cleared
     UIImage *img = [sIconCache objectForKey:key];
     if (img) return img;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), YES, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[8] = {0.20f, 0.20f, 0.23f, 1.0f, 0.11f, 0.11f, 0.13f, 1.0f};
+    CGFloat comps[8];
+    TPComps(TPCPlaceholderA, comps);
+    TPComps(TPCPlaceholderB, comps + 4);
+    comps[3] = comps[7] = 1.0f;
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
     CGContextDrawLinearGradient(c, grad, CGPointMake(0, 0), CGPointMake(size, size), 0);
     CGGradientRelease(grad);
     CGColorSpaceRelease(cs);
     CGFloat ns = size * 0.5f;
-    UIImage *note = [TPTheme icon:TPIconNote size:ns color:[UIColor colorWithWhite:1.0f alpha:0.22f]];
+    UIImage *note = [TPTheme icon:TPIconNote size:ns color:[TPTheme color:TPCPlaceholderGlyph]];
     [note drawInRect:CGRectMake((size - ns) / 2, (size - ns) / 2, ns, ns)];
     img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
@@ -272,12 +488,16 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
     CGContextAddEllipseInRect(c, all);
     CGContextClip(c);
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[8] = {0.22f, 0.22f, 0.25f, 1.0f, 0.10f, 0.10f, 0.12f, 1.0f};
+    CGFloat comps[8], glyph[4], bg[4];
+    TPComps(TPCArtistA, comps);
+    TPComps(TPCArtistB, comps + 4);
+    comps[3] = comps[7] = 1.0f;
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
     CGContextDrawLinearGradient(c, grad, CGPointMake(0, 0), CGPointMake(size, size), 0);
     CGGradientRelease(grad);
     CGColorSpaceRelease(cs);
-    CGContextSetRGBFillColor(c, 1, 1, 1, 0.20f);
+    TPComps(TPCArtistGlyph, glyph);
+    CGContextSetRGBFillColor(c, glyph[0], glyph[1], glyph[2], glyph[3]);
     CGFloat hr = size * 0.17f;
     CGContextFillEllipseInRect(c, CGRectMake(size / 2 - hr, size * 0.38f - hr, hr * 2, hr * 2));   // head
     CGContextFillEllipseInRect(c, CGRectMake(size * 0.15f, size * 0.62f, size * 0.70f, size * 0.80f)); // shoulders
@@ -285,7 +505,8 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
     if (badge) {
         CGFloat br = size * 0.12f;
         CGFloat bx = size * 0.5f + size * 0.5f * 0.7071f, by = bx;
-        CGContextSetRGBFillColor(c, 0, 0, 0, 1);
+        TPComps(TPCBackground, bg);                       // ring in the page colour, so the badge looks cut out
+        CGContextSetRGBFillColor(c, bg[0], bg[1], bg[2], 1);
         CGContextFillEllipseInRect(c, CGRectMake(bx - br - 2.5f, by - br - 2.5f, (br + 2.5f) * 2, (br + 2.5f) * 2));
         const CGFloat *ac = CGColorGetComponents([TPTheme accent].CGColor);
         CGContextSetRGBFillColor(c, ac[0], ac[1], ac[2], 1);
@@ -342,14 +563,22 @@ static void TPBoxLine(unsigned char *p, int n, int step, int r, unsigned char *t
     }
     free(tmp);
 
-    // darken (white text stays readable) and fade to black at the top and bottom
+    // Make the picture suit the theme (dark themes: darkened so white text stays readable; light themes: washed out
+    // towards white) and fade to the page colour at the top and bottom. out = bg * (1 - f) + (px * scale + add) * f
+    const TPThemeDef *th = &kThemes[sCurrent];
+    int scaleQ = (int)(th->blurScale * 256.0f), addQ = (int)(th->blurAdd * 255.0f);
+    int bgc[3] = { th->c[TPCBackground].r, th->c[TPCBackground].g, th->c[TPCBackground].b };
     for (int y = 0; y < h; y++) {
         float t = (float)y / (float)(h - 1), f;
         if (t < 0.30f) f = t / 0.30f; else if (t > 0.60f) f = (1.0f - t) / 0.40f; else f = 1.0f;
-        int mul = (int)(f * 0.70f * 256.0f);
+        int fq = (int)(f * 256.0f);
         unsigned char *row = px + y * stride;
         for (int x = 0; x < w; x++)
-            for (int ch = 0; ch < 3; ch++) row[x * 4 + ch] = (unsigned char)((row[x * 4 + ch] * mul) >> 8);
+            for (int ch = 0; ch < 3; ch++) {
+                int v = ((row[x * 4 + ch] * scaleQ) >> 8) + addQ;
+                if (v > 255) v = 255;
+                row[x * 4 + ch] = (unsigned char)((bgc[ch] * (256 - fq) + v * fq) >> 8);
+            }
     }
 
     cs = CGColorSpaceCreateDeviceRGB();
@@ -369,12 +598,15 @@ static void TPBoxLine(unsigned char *p, int n, int step, int r, unsigned char *t
     const CGFloat *cc = CGColorGetComponents(tint.CGColor);
     size_t n = CGColorGetNumberOfComponents(tint.CGColor);
     CGFloat r = cc[0], g = n >= 3 ? cc[1] : cc[0], b = n >= 3 ? cc[2] : cc[0];
-    // darken so white text always stays readable
-    CGFloat k = 0.55f;
+    // top: the tint made to suit the theme (dark themes darken it so white text stays readable, light themes make it a
+    // pastel); bottom: the page colour
+    const TPThemeDef *th = &kThemes[sCurrent];
+    CGFloat k = th->glowScale, add = th->glowAdd, bg[4];
+    TPComps(TPCBackground, bg);
     UIGraphicsBeginImageContextWithOptions(size, YES, 1.0f);
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[8] = {r * k, g * k, b * k, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    CGFloat comps[8] = {r * k + add, g * k + add, b * k + add, 1.0f, bg[0], bg[1], bg[2], 1.0f};
     CGFloat locs[2] = {0.0f, 1.0f};
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
     CGContextDrawLinearGradient(c, grad, CGPointMake(0, 0), CGPointMake(0, size.height), 0);
@@ -383,6 +615,15 @@ static void TPBoxLine(unsigned char *p, int n, int step, int r, unsigned char *t
     UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return img;
+}
+
++ (UIColor *)glowTopColorForTint:(UIColor *)tint {
+    const TPThemeDef *th = &kThemes[sCurrent];
+    const CGFloat *cc = CGColorGetComponents(tint.CGColor);
+    size_t n = CGColorGetNumberOfComponents(tint.CGColor);
+    CGFloat r = cc[0], g = n >= 3 ? cc[1] : cc[0], b = n >= 3 ? cc[2] : cc[0];
+    return [UIColor colorWithRed:r * th->glowScale + th->glowAdd green:g * th->glowScale + th->glowAdd
+                            blue:b * th->glowScale + th->glowAdd alpha:1];
 }
 
 + (UIImage *)bakedArt:(UIImage *)art size:(CGFloat)pt circle:(BOOL)circle radius:(CGFloat)radius scale:(CGFloat)scale {

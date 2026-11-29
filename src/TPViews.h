@@ -16,6 +16,7 @@
     BOOL circleArt;
     BOOL playing;
     BOOL disclosure;
+    BOOL checked;
     BOOL highlighted;
     CGFloat artSize;
     UIColor *titleColor;
@@ -33,6 +34,7 @@
 @property (nonatomic, assign) BOOL circleArt;
 @property (nonatomic, assign) BOOL playing;
 @property (nonatomic, assign) BOOL disclosure;
+@property (nonatomic, assign) BOOL checked;        // accent check mark at the right edge (theme picker)
 @property (nonatomic, assign) BOOL highlighted;
 @property (nonatomic, assign) CGFloat artSize;
 // Sets every field at once and redraws.

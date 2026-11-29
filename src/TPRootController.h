@@ -15,6 +15,8 @@
     TPNowPlayingController *nowPlaying;
     NSTimer *miniTimer;
 }
+- (void)buildInterface;
+- (void)showSavedTab;
 - (void)showNowPlaying;
 - (void)hideNowPlaying;
 @end

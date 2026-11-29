@@ -61,20 +61,20 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     CGFloat artY = topPad + (titleY - 10 - topPad - artSize) / 2;
 
     closeButton = TPIconButton(CGRectMake((W - 80) / 2, 4, 80, 38), @selector(close), self);
-    [closeButton setImage:[TPTheme icon:TPIconChevronDown size:28 color:[UIColor colorWithWhite:1 alpha:0.75f]]
+    [closeButton setImage:[TPTheme icon:TPIconChevronDown size:28 color:[TPTheme ink75]]
                  forState:UIControlStateNormal];
     closeButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
     [v addSubview:closeButton];
 
     queueButton = TPIconButton(CGRectMake(W - 64, 4, 56, 38), @selector(toggleQueue), self);
     queueButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [queueButton setImage:[TPTheme icon:TPIconQueue size:24 color:[UIColor colorWithWhite:1 alpha:0.75f]] forState:UIControlStateNormal];
+    [queueButton setImage:[TPTheme icon:TPIconQueue size:24 color:[TPTheme ink75]] forState:UIControlStateNormal];
     [v addSubview:queueButton];
 
     queueTable = [[UITableView alloc] initWithFrame:CGRectMake(0, topPad - 2, W, titleY - 8 - (topPad - 2)) style:UITableViewStylePlain];
     queueTable.backgroundColor = [UIColor clearColor];
     queueTable.separatorStyle = UITableViewCellSeparatorStyleNone;
-    queueTable.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    queueTable.indicatorStyle = [TPTheme indicatorStyle];
     queueTable.dataSource = self;
     queueTable.delegate = self;
     queueTable.hidden = YES;
@@ -86,14 +86,22 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     artView.layer.masksToBounds = YES;
     artView.layer.shouldRasterize = YES;
     artView.layer.rasterizationScale = [[UIScreen mainScreen] scale];
+    artView.userInteractionEnabled = YES;
+    UITapGestureRecognizer *artTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(artTapped)];
+    [artView addGestureRecognizer:artTap];
+    [artTap release];
     [v addSubview:artView];
     [artView release];
 
-    titleLabel = TPLabel(CGRectMake(24, titleY, W - 48, 26), [TPTheme boldFont:21], [UIColor whiteColor], UITextAlignmentCenter);
+    titleLabel = TPLabel(CGRectMake(24, titleY, W - 48, 26), [TPTheme boldFont:21], [TPTheme ink], UITextAlignmentCenter);
     [v addSubview:titleLabel];
     artistLabel = TPLabel(CGRectMake(24, artistY, W - 48, 22), [TPTheme font:17], [TPTheme accent], UITextAlignmentCenter);
+    artistLabel.userInteractionEnabled = YES;
+    UITapGestureRecognizer *artistTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(artistTapped)];
+    [artistLabel addGestureRecognizer:artistTap];
+    [artistTap release];
     [v addSubview:artistLabel];
-    albumLabel = TPLabel(CGRectMake(24, albumY, W - 48, 18), [TPTheme font:13], [UIColor colorWithWhite:1 alpha:0.5f], UITextAlignmentCenter);
+    albumLabel = TPLabel(CGRectMake(24, albumY, W - 48, 18), [TPTheme font:13], [TPTheme ink50], UITextAlignmentCenter);
     [v addSubview:albumLabel];
 
     scrubber = [[TPScrubber alloc] initWithFrame:CGRectMake(14, scrubY, W - 28, 30)];
@@ -104,7 +112,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [scrubber release];
 
     UIFont *tf = [TPTheme font:11];
-    UIColor *tc = [UIColor colorWithWhite:1 alpha:0.55f];
+    UIColor *tc = [TPTheme ink55];
     elapsedLabel = TPLabel(CGRectMake(24, timesY, 80, 14), tf, tc, UITextAlignmentLeft);
     elapsedLabel.text = @"0:00";
     [v addSubview:elapsedLabel];
@@ -115,10 +123,10 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     playButton = TPIconButton(CGRectMake((W - 72) / 2, playCY - 36, 72, 72), @selector(togglePlay), self);
     [v addSubview:playButton];
     prevButton = TPIconButton(CGRectMake(W / 2 - 36 - 74, playCY - 26, 68, 52), @selector(prevTapped), self);
-    [prevButton setImage:[TPTheme icon:TPIconPrev size:34 color:[UIColor whiteColor]] forState:UIControlStateNormal];
+    [prevButton setImage:[TPTheme icon:TPIconPrev size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
     [v addSubview:prevButton];
     nextButton = TPIconButton(CGRectMake(W / 2 + 36 + 6, playCY - 26, 68, 52), @selector(nextTapped), self);
-    [nextButton setImage:[TPTheme icon:TPIconNext size:34 color:[UIColor whiteColor]] forState:UIControlStateNormal];
+    [nextButton setImage:[TPTheme icon:TPIconNext size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
     [v addSubview:nextButton];
     shuffleButton = TPIconButton(CGRectMake(6, playCY - 22, 48, 44), @selector(shuffleTapped), self);
     [v addSubview:shuffleButton];
@@ -212,7 +220,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
         [self reloadQueue];
         [queueTable setContentOffset:CGPointZero animated:NO];
     }
-    UIColor *c = showingQueue ? [TPTheme accent] : [UIColor colorWithWhite:1 alpha:0.75f];
+    UIColor *c = showingQueue ? [TPTheme accent] : [TPTheme ink75];
     [queueButton setImage:[TPTheme icon:TPIconQueue size:24 color:c] forState:UIControlStateNormal];
 }
 
@@ -264,10 +272,13 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 
 - (void)stateChanged {
     TPPlayer *p = [TPPlayer shared];
-    [playButton setImage:[TPTheme icon:([p isPlaying] ? TPIconPause : TPIconPlay) size:48 color:[UIColor whiteColor]]
-                forState:UIControlStateNormal];
+    TPIcon pi = [p isPlaying] ? TPIconPause : TPIconPlay;
+    if ([TPTheme glossOrbs])
+        [playButton setImage:[TPTheme orbIcon:pi diameter:66 iconSize:36] forState:UIControlStateNormal];
+    else
+        [playButton setImage:[TPTheme icon:pi size:48 color:[TPTheme ink]] forState:UIControlStateNormal];
     UIColor *on = [TPTheme accent];
-    UIColor *off = [UIColor colorWithWhite:1 alpha:0.55f];
+    UIColor *off = [TPTheme ink55];
     [shuffleButton setImage:[TPTheme icon:TPIconShuffle size:26 color:p.shuffle ? on : off] forState:UIControlStateNormal];
     TPIcon ri = (p.repeatMode == TPRepeatOne) ? TPIconRepeatOne : TPIconRepeat;
     [repeatButton setImage:[TPTheme icon:ri size:26 color:(p.repeatMode == TPRepeatOff) ? off : on] forState:UIControlStateNormal];
@@ -275,6 +286,15 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 
 #pragma mark - actions
 
+- (void)artTapped {
+    TPTrack *t = [[TPPlayer shared] currentTrack];
+    if (t && t.albumRef) [delegate nowPlayingRequestsAlbum:t.albumRef];
+}
+- (void)artistTapped {
+    TPTrack *t = [[TPPlayer shared] currentTrack];
+    NSString *name = [t.albumRef.artist length] ? t.albumRef.artist : t.artist;     // the name the Artists tab groups by
+    if ([name length]) [delegate nowPlayingRequestsArtistNamed:name];
+}
 - (void)togglePlay { [[TPPlayer shared] togglePlayPause]; }
 - (void)prevTapped { [[TPPlayer shared] previous]; }
 - (void)nextTapped { [[TPPlayer shared] next]; }
