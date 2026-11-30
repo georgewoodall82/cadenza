@@ -17,26 +17,25 @@
 - (void)updateEmptyState;
 - (void)reloadIfVisible;
 - (void)scanProgressChanged;
+- (void)openSearch;              // pushes the global search page (the search bars on the tabs just call this)
 @end
 
-@interface TPSongsController : TPBaseController <UITextFieldDelegate> {
+@interface TPSongsController : TPBaseController {
     NSArray *letters;
     NSArray *sections;
-    NSArray *filtered;
     TPSearchField *search;
     NSMutableDictionary *headerCache;
 }
 @end
 
 // Albums: discovery shelves (recently played / added, discover, heavy rotation, throwback) on top, then the
-// whole library as a cover grid (default) or indexed list; sort by title / artist / recently added / year; search.
-@interface TPAlbumsController : TPBaseController <TPAlbumGridDelegate, UITextFieldDelegate> {
+// whole library as a cover grid (default) or indexed list; sort by title / artist / recently added / year.
+@interface TPAlbumsController : TPBaseController <TPAlbumGridDelegate> {
     NSArray *ordered;            // every album, in the current sort order
     NSArray *sectionTitles;      // one per section
     NSArray *sections;           // arrays of TPAlbum
     NSArray *indexTitles;        // right-hand strip: letters (A-Z) or decades (Year); nil = no strip
     NSArray *indexTargets;       // section number behind each strip entry
-    NSArray *filtered;           // search results (flat), nil when not searching
     NSDictionary *albumByKey;
     NSArray *shelfSpecs;         // dictionaries: title, albums, reroll
     NSArray *discoverPick;       // random picks, kept until the library changes or the user rerolls
@@ -69,8 +68,9 @@
     UITableView *table;
     TPAlbumHeaderView *headerView;   // cover + texts + Play/Shuffle, one flat view (owned by the table)
     TPTopBar *topBar;                // takes the colour at the top of the cover glow (owned by the view)
+    UIView *topFill;                 // sits above the header inside the table: the glow colour shows when you pull past the top
     BOOL needsReload;
-    NSArray *discGroups;        // array of track arrays, one per disc (nil for single-disc albums)
+    NSArray *discGroups;      // array of track arrays, one per disc (nil for single-disc albums)
     NSArray *discTitles;
     NSMutableDictionary *headerCache;
 }
@@ -101,4 +101,22 @@
     NSMutableArray *rows;
     NSMutableDictionary *headerCache;
 }
+@end
+
+// Global search: opened by tapping the search bar on Albums / Artists / Songs. Its own field + Cancel on top, then the
+// matches grouped under "Artists", "Albums" and "Songs" headers (a few rows each, "Show all N" expands a group).
+// Every word typed must match (title / artist / album); matches starting with the first word come first.
+@interface TPSearchController : TPBaseController <UITextFieldDelegate> {
+    TPSearchField *search;
+    NSMutableDictionary *headerCache;
+    NSString *lastQuery;         // lower-cased, trimmed query the results belong to
+    unsigned queryGen;           // counts the searches asked for; a result is shown only if it is for the latest
+    NSArray *artistHits;
+    NSArray *albumHits;
+    NSArray *songHits;
+    NSMutableArray *kinds;       // the non-empty groups, in order: 0 artists, 1 albums, 2 songs
+    unsigned expanded;           // bit per kind: its whole list is shown
+    BOOL focused;                // keyboard was raised once (not again when coming back from an album page)
+}
++ (void)searchFinished:(NSDictionary *)result;      // from the search thread, on the main thread
 @end

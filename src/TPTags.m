@@ -1,6 +1,7 @@
 #import "TPTags.h"
 #include "tp_opusfile.h"
 #include "tp_flac.h"
+#include "tp_mp4.h"
 #include <stdlib.h>
 
 BOOL TPPathIsOpus(NSString *path) {
@@ -10,6 +11,11 @@ BOOL TPPathIsOpus(NSString *path) {
 
 BOOL TPPathIsFlac(NSString *path) {
     return [[[path pathExtension] lowercaseString] isEqualToString:@"flac"];
+}
+
+BOOL TPPathIsMp4(NSString *path) {
+    NSString *e = [[path pathExtension] lowercaseString];
+    return [e isEqualToString:@"m4a"] || [e isEqualToString:@"m4b"];
 }
 
 static NSString *TPUTF8(const char *s) {
@@ -52,9 +58,28 @@ static TPID3Info *TPReadFlacTags(NSString *path) {
     return info;
 }
 
+// M4A / M4B (AAC or Apple Lossless in an MP4 container).
+static TPID3Info *TPReadMp4Tags(NSString *path) {
+    TPMp4Info m;
+    if (!tp_mp4_read([path fileSystemRepresentation], &m)) return nil;
+    TPID3Info *info = [[[TPID3Info alloc] init] autorelease];
+    info.title = TPUTF8(m.title);
+    info.artist = TPUTF8(m.artist);
+    info.albumArtist = TPUTF8(m.albumArtist);
+    info.album = TPUTF8(m.album);
+    info.trackNumber = m.track;
+    info.discNumber = m.disc;
+    info.year = m.year;
+    info.duration = m.duration;
+    info.hasArtwork = m.hasPicture ? YES : NO;
+    tp_mp4_free(&m);
+    return info;
+}
+
 TPID3Info *TPReadTagsForPath(NSString *path, unsigned long long fileSize) {
     if (TPPathIsOpus(path)) return TPReadOpusTags(path);
     if (TPPathIsFlac(path)) return TPReadFlacTags(path);
+    if (TPPathIsMp4(path)) return TPReadMp4Tags(path);
     return [TPID3Info readFileAtPath:path fileSize:fileSize];
 }
 
@@ -70,6 +95,14 @@ NSData *TPReadArtworkForPath(NSString *path) {
     if (TPPathIsFlac(path)) {
         size_t n = 0;
         uint8_t *p = tp_flac_read_picture([path fileSystemRepresentation], &n);
+        if (!p) return nil;
+        NSData *d = [NSData dataWithBytes:p length:n];
+        free(p);
+        return d;
+    }
+    if (TPPathIsMp4(path)) {
+        size_t n = 0;
+        uint8_t *p = tp_mp4_read_cover([path fileSystemRepresentation], &n);
         if (!p) return nil;
         NSData *d = [NSData dataWithBytes:p length:n];
         free(p);

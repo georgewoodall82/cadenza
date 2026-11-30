@@ -69,7 +69,9 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
         cardCache = [[NSCache alloc] init];
         [cardCache setCountLimit:48];
         stack = [[NSMutableArray alloc] init];
+        lowStack = [[NSMutableArray alloc] init];
         pending = [[NSMutableSet alloc] init];
+        dropped = [[NSMutableSet alloc] init];
         missing = [[NSMutableSet alloc] init];
         cond = [[NSCondition alloc] init];
         scale = [[UIScreen mainScreen] scale];
@@ -83,7 +85,7 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
 }
 
 - (void)dealloc {
-    [thumbCache release]; [largeCache release]; [cardCache release]; [smallCache release]; [stack release]; [pending release];
+    [thumbCache release]; [largeCache release]; [cardCache release]; [smallCache release]; [stack release]; [lowStack release]; [pending release]; [dropped release];
     [missing release]; [cond release]; [dir release];
     [super dealloc];
 }
@@ -91,19 +93,43 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
 #pragma mark - public
 
 // Queues a request (cond must be held). Only the newest requests matter: a fast flick through the list would
-// otherwise leave the worker busy with covers that scrolled away long ago, so the oldest ones are dropped and simply
-// asked for again if their row is ever drawn again.
-- (void)enqueueLocked:(NSDictionary *)req {
+// otherwise leave the worker busy with covers that scrolled away long ago, so the oldest ones are dropped. A dropped
+// request is remembered: once the worker has caught up, the views showing that album are told to redraw, which asks
+// again for whatever is still on screen. (Without this, the first start after the app was closed - empty caches, the
+// shelves alone want ~60 covers - left whole rows blank until something happened to redraw them.)
+- (void)enqueueLocked:(NSDictionary *)req { [self enqueueLocked:req background:NO]; }
+
+// Starts the loader thread on the first request (cond must be held).
+- (void)startWorkersLocked {
+    if (started) return;
+    started = YES;
+    [NSThread detachNewThreadSelector:@selector(workerMain) toTarget:self withObject:nil];
+}
+
+- (void)enqueueLocked:(NSDictionary *)req background:(BOOL)bg {
     [pending addObject:[req objectForKey:@"key"]];
+    if (bg) {
+        [lowStack addObject:req];
+        while ([lowStack count] > 120) {
+            NSDictionary *old = [lowStack objectAtIndex:0];
+            [pending removeObject:[old objectForKey:@"key"]];
+            NSString *ak = [old objectForKey:@"album"];
+            if (ak) [dropped addObject:ak];
+            [lowStack removeObjectAtIndex:0];
+        }
+        [self startWorkersLocked];
+        [cond signal];
+        return;
+    }
     [stack addObject:req];
     while ([stack count] > 24) {
-        [pending removeObject:[[stack objectAtIndex:0] objectForKey:@"key"]];
+        NSDictionary *old = [stack objectAtIndex:0];
+        [pending removeObject:[old objectForKey:@"key"]];
+        NSString *ak = [old objectForKey:@"album"];
+        if (ak) [dropped addObject:ak];
         [stack removeObjectAtIndex:0];
     }
-    if (!started) {
-        started = YES;
-        [NSThread detachNewThreadSelector:@selector(workerMain) toTarget:self withObject:nil];
-    }
+    [self startWorkersLocked];
     [cond signal];
 }
 
@@ -143,12 +169,31 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
 }
 
 - (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle {
+    return [self smallForAlbum:album size:size circle:circle background:NO];
+}
+
+- (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle background:(BOOL)background {
     if (!album) return nil;
     NSString *key = [album.key stringByAppendingString:TPSmallSuffix((int)size, circle)];
     UIImage *img = [smallCache objectForKey:key];
     if (img) return img;
     [cond lock];
-    if (![pending containsObject:key]) {
+    if ([pending containsObject:key]) {
+        if (!background) {
+            // asked for again while visible, but still waiting in the background queue: move it to the front
+            for (NSUInteger i = 0; i < [lowStack count]; i++) {
+                NSDictionary *r = [lowStack objectAtIndex:i];
+                if ([[r objectForKey:@"key"] isEqualToString:key]) {
+                    [r retain];
+                    [lowStack removeObjectAtIndex:i];
+                    [stack addObject:r];
+                    [r release];
+                    [cond signal];
+                    break;
+                }
+            }
+        }
+    } else {
         TPTrack *t = [album artworkTrack];
         if (t) {
             [self enqueueLocked:[NSDictionary dictionaryWithObjectsAndKeys:
@@ -159,7 +204,8 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
                                  [NSNumber numberWithBool:NO], @"large",
                                  [NSNumber numberWithBool:YES], @"small",
                                  [NSNumber numberWithFloat:(float)size], @"side",
-                                 [NSNumber numberWithBool:circle], @"circle", nil]];
+                                 [NSNumber numberWithBool:circle], @"circle", nil]
+                       background:background];
         }
     }
     [cond unlock];
@@ -236,12 +282,26 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
     for (;;) {
         NSAutoreleasePool *p2 = [[NSAutoreleasePool alloc] init];
         [cond lock];
-        while ([stack count] == 0) [cond wait];
-        NSDictionary *req = [[stack lastObject] retain];
-        [stack removeLastObject];
+        while ([stack count] == 0 && [lowStack count] == 0) [cond wait];
+        // what is on screen first; covers nobody can see yet (offscreen shelf tiles) only when nothing else is waiting
+        NSMutableArray *from = [stack count] ? stack : lowStack;
+        NSDictionary *req = [[from lastObject] retain];
+        [from removeLastObject];
         [cond unlock];
         [self process:req];
         [req release];
+        // caught up: let the views whose requests were dropped ask again (they only do if they are still on screen)
+        NSArray *redo = nil;
+        [cond lock];
+        if ([stack count] == 0 && [lowStack count] == 0 && [dropped count]) {
+            redo = [[dropped allObjects] retain];
+            [dropped removeAllObjects];
+        }
+        [cond unlock];
+        if (redo) {
+            for (NSString *ak in redo) [self performSelectorOnMainThread:@selector(postLoaded:) withObject:ak waitUntilDone:NO];
+            [redo release];
+        }
         [p2 drain];
     }
     [pool drain];
@@ -274,6 +334,17 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
     // a derived image (album-grid card or list-row art) is wanted, built from the thumbnail
     BOOL card = [[req objectForKey:@"card"] boolValue] || [[req objectForKey:@"small"] boolValue];
     int px = (int)((large ? kLargePoints : kThumbPoints) * scale);
+
+    // The thumbnail is already decoded (another request for this album, e.g. its shelf tile and its grid card, got
+    // there first): build from it instead of reading and decoding the file again.
+    if (card && !large) {
+        UIImage *have = [thumbCache objectForKey:[albumKey stringByAppendingString:@"|t"]];
+        if (have) {
+            [self buildCard:req art:have];
+            [self finished:key albumKey:albumKey];
+            return;
+        }
+    }
 
     NSString *file = [dir stringByAppendingPathComponent:
                       [NSString stringWithFormat:@"%@_%d.jpg", TPMD5(albumKey), px]];

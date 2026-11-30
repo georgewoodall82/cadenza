@@ -89,6 +89,7 @@ extern NSString *const TPThemeDidChangeNotification;
 + (UIImage *)orbIcon:(TPIcon)icon diameter:(CGFloat)d iconSize:(CGFloat)s silver:(BOOL)silver;                  // silver = pale glass orb, dark icon
 + (UIImage *)bandHeight:(CGFloat)h;                      // 4 pt wide tiling strip: glass blue at the top fading to the page colour
 + (UIImage *)fieldStripHeight:(CGFloat)h;                // 4 pt wide tiling strip for the inset search field
++ (UIImage *)fieldCapsuleHeight:(CGFloat)h;              // the whole inset capsule (glass + blue outline), stretchable, for the search field
 + (UIImage *)selectionSize:(CGSize)size;                 // opaque row highlight: blue glass
 + (UIImage *)coverGlossSize:(CGSize)size radius:(CGFloat)radius;     // transparent shine + outline to lay over a cover
 // The same shine drawn straight into the current context (used while baking covers on worker threads).

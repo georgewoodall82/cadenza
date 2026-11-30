@@ -15,6 +15,7 @@ void TPAddRoundedRect(CGContextRef ctx, CGRect r, CGFloat radius) {
 }
 
 static NSMutableDictionary *sIconCache = nil;
+static NSRecursiveLock *sIconLock = nil;           // icons and placeholder art are drawn by the main thread and the artwork worker
 static NSMutableDictionary *sGlossCache = nil;      // glass images, main thread only
 
 // Each theme's UIColors are built the first time it is selected and then kept for good (a handful of small objects),
@@ -49,6 +50,7 @@ static void TPComps(TPColorID id, CGFloat out[4]) {
 + (void)initialize {
     if (self != [TPTheme class]) return;
     sIconCache = [[NSMutableDictionary alloc] init];
+    sIconLock = [[NSRecursiveLock alloc] init];
     sGlossCache = [[NSMutableDictionary alloc] init];
     NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:kThemeDefaultsKey];
     sCurrent = 0;
@@ -272,6 +274,35 @@ static void TPVGradient(CGContextRef ctx, CGRect r, CGFloat r1, CGFloat g1, CGFl
     return img;
 }
 
+// The search field's capsule drawn once as a stretchable picture: rounded ends, the strip's gradient inside, a thin blue
+// outline. (A pattern-colour background with layer.cornerRadius was not clipped on iOS 4: square corners showed.)
++ (UIImage *)fieldCapsuleHeight:(CGFloat)h {
+    NSString *key = [NSString stringWithFormat:@"capsule-%.0f-%d", h, sCurrent];
+    UIImage *img = [sGlossCache objectForKey:key];
+    if (img) return img;
+    CGFloat r = floorf(h / 2), w = 2 * r + 1;             // two round ends and one column that stretches
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGFloat s[3], t[3], u[3];
+    TPRGBOf([TPTheme surface], s);
+    TPMix(s, 0.10f, 0.0f, t);
+    TPMix(s, 0.65f, 1.0f, u);
+    CGContextSaveGState(c);
+    TPAddRoundedRect(c, CGRectMake(0, 0, w, h), r);
+    CGContextClip(c);
+    TPVGradient(c, CGRectMake(0, 0, w, h), t[0], t[1], t[2], 1, u[0], u[1], u[2], 1);
+    CGContextRestoreGState(c);
+    CGContextSetStrokeColorWithColor(c, [[[TPTheme accent] colorWithAlphaComponent:0.45f] CGColor]);
+    CGContextSetLineWidth(c, 1);
+    TPAddRoundedRect(c, CGRectMake(0.5f, 0.5f, w - 1, h - 1), r - 0.5f);
+    CGContextStrokePath(c);
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    img = [img stretchableImageWithLeftCapWidth:(NSInteger)r topCapHeight:0];
+    if (img) [sGlossCache setObject:img forKey:key];
+    return img;
+}
+
 // Pressed list row: accent glass over the page colour (opaque, so the row can still be drawn without blending).
 + (UIImage *)selectionSize:(CGSize)sz {
     NSString *key = [NSString stringWithFormat:@"sel-%.0fx%.0f-%d", sz.width, sz.height, sCurrent];
@@ -292,16 +323,23 @@ static void TPVGradient(CGContextRef ctx, CGRect r, CGFloat r1, CGFloat g1, CGFl
     return img;
 }
 
-// Glass shine on a cover: a curved highlight over the upper part, a dark outline and a white line inside it.
+// Glass shine on a cover, in the style of the TheAudioDB tiles: a white haze over the top right that is cut off by a big
+// curved edge sweeping down from the top middle (so the cover looks like it sits under a pane of glass), plus a dark
+// outline and a white line inside it. The haze is the cover rectangle minus a large ellipse on the left, strongest at
+// the top and fading out by about the middle (so no edge is left lower down).
 + (void)drawCoverGlossInRect:(CGRect)r radius:(CGFloat)rad circle:(BOOL)circle {
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGFloat w = r.size.width, h = r.size.height;
+    CGRect dome = CGRectMake(r.origin.x - 1.015f * w, r.origin.y - 0.27f * h, 1.70f * w, 1.70f * h);   // centre (-0.165, 0.58), radius 0.85
     CGContextSaveGState(c);
     if (circle) CGContextAddEllipseInRect(c, r); else TPAddRoundedRect(c, r, rad);
     CGContextClip(c);
-    CGContextAddEllipseInRect(c, CGRectMake(r.origin.x - w * 0.25f, r.origin.y - h * 0.80f, w * 1.5f, h * 1.35f));
-    CGContextClip(c);
-    TPVGradient(c, CGRectMake(r.origin.x, r.origin.y, w, h * 0.56f), 1, 1, 1, 0.38f, 1, 1, 1, 0.04f);
+    CGContextSaveGState(c);
+    CGContextAddRect(c, r);
+    CGContextAddEllipseInRect(c, dome);
+    CGContextEOClip(c);                                           // only what lies outside the ellipse
+    TPVGradient(c, CGRectMake(r.origin.x, r.origin.y, w, h * 0.55f), 1, 1, 1, 0.34f, 1, 1, 1, 0.0f);
+    CGContextRestoreGState(c);
     CGContextRestoreGState(c);
     CGContextSetLineWidth(c, 1);
     CGContextSetRGBStrokeColor(c, 0, 0, 0, 0.30f);
@@ -545,21 +583,26 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
     size_t n = CGColorGetNumberOfComponents(color.CGColor);
     float r = comps[0], g = n >= 3 ? comps[1] : comps[0], b = n >= 3 ? comps[2] : comps[0];
     NSString *key = [NSString stringWithFormat:@"%d-%.0f-%.2f%.2f%.2f", (int)icon, size, r, g, b];
+    [sIconLock lock];
     UIImage *img = [sIconCache objectForKey:key];
-    if (img) return img;
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
-    CGContextRef c = UIGraphicsGetCurrentContext();
-    TPDrawIcon(icon, c, size, color);
-    img = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    if (img) [sIconCache setObject:img forKey:key];
+    if (!img) {
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
+        CGContextRef c = UIGraphicsGetCurrentContext();
+        TPDrawIcon(icon, c, size, color);
+        img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (img) [sIconCache setObject:img forKey:key];
+    }
+    [[img retain] autorelease];
+    [sIconLock unlock];
     return img;
 }
 
 + (UIImage *)placeholderArtOfSize:(CGFloat)size {
     NSString *key = [NSString stringWithFormat:@"ph-%d-%.0f", sCurrent, size];   // per theme: the cache is never cleared
+    [sIconLock lock];
     UIImage *img = [sIconCache objectForKey:key];
-    if (img) return img;
+    if (img) { [[img retain] autorelease]; [sIconLock unlock]; return img; }
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), YES, 0);
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -577,6 +620,8 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
     img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     if (img) [sIconCache setObject:img forKey:key];
+    [[img retain] autorelease];
+    [sIconLock unlock];
     return img;
 }
 

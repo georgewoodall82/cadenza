@@ -1,6 +1,6 @@
 <h1 align="center">Cadenza</h1>
 <p align="center"><b>A fast, beautiful, gapless music player for iPhone and iPod touch, on every iOS from 4.2.1 to 17.</b><br>
-Apple-Music-style UI &middot; MP3, Opus and FLAC &middot; keeps playing in the background &middot; under 2 MB</p>
+Apple-Music-style UI &middot; MP3, AAC / ALAC (M4A), Opus and FLAC &middot; keeps playing in the background &middot; under 2 MB</p>
 
 <p align="center">
   <img src="docs/screenshots/albums.png" width="300" alt="Cadenza: the Albums page with Recently Played and Recently Added shelves">
@@ -23,8 +23,14 @@ jailbreak on some iOS versions, see [Option 4](#option-4-no-jailbreak-the-ipa-wi
   grid stays smooth even on a 2G.
 * **Gapless playback** for Opus and FLAC albums played in order. The next track is opened ahead of time and joined with
   sample accuracy, so live albums and DJ mixes are seamless.
-* **Opus** (`.opus`) with a bundled libopus, **FLAC** (`.flac`, up to 24 bit / any sample rate) and **MP3**.
-  Opus gives you CD-like quality at a fraction of the size, which matters on a small device.
+* **Equalizer** (Settings -> Equalizer): 5 or 10 bands (5 by default), off by default, presets (Rock, Bass Boost, Vocal, ...)
+  and your own saved presets. Cheap enough for a 2G: a flat or switched-off equalizer costs nothing, and boosts lower the
+  volume a little so loud songs do not clip.
+* **Plays what you actually have.** **MP3**, **AAC and Apple Lossless** (`.m4a` / `.m4b`, decoded by the OS's own codecs, so
+  they cost no extra code), **Opus** (`.opus`, with a bundled libopus: CD-like quality at a fraction of the size, which
+  matters on a small device) and **FLAC** (`.flac`, up to 24 bit / any sample rate).
+* **Finds your iTunes music.** Songs synced with iTunes (`/var/mobile/Media/iTunes_Control/Music`) show up in the library
+  too. Settings > Include iTunes Music turns that off.
 * **Beautiful.** An Apple-Music-inspired interface with big artwork, a colour-tinted Now Playing sheet,
   a scrubber, shuffle / repeat and an Up Next queue. Tap the cover on the Now Playing sheet to open the album, or the
   artist name to open the artist.
@@ -33,12 +39,12 @@ jailbreak on some iOS versions, see [Option 4](#option-4-no-jailbreak-the-ipa-wi
   smooth as the default on the slowest device, and more are easy to add (see DEVELOPMENT.md).
 * **An Albums page made for big libraries.** Shelves of covers on top (*Recently Played*, *Recently Added*, *Discover*,
   *Heavy Rotation*, a throwback like *From the 90s*), a **Random** button that plays a random album, then your whole
-  library as a cover grid or an indexed list with sticky letter headers, an A-Z / decade index, sorting and search.
+  library as a cover grid or an indexed list with sticky letter headers, an A-Z / decade index, sorting, and a global search (tap any search bar) that groups matches under Artists, Albums and Songs.
 * **Keeps playing when you press Home**, on every iOS version. Anything that multitasks uses iOS multitasking; the few
   old devices that cannot (an iPod touch 2G on iOS 4.2.1) get a tiny background service installed automatically.
 * **Lock-screen and Control Center info** with cover art (iOS 5+), headphone-remote controls, pause on unplug,
   call / alarm interruption handling. It remembers your queue and position.
-* **Reads your tags properly.** ID3v1 / v2.2 / v2.3 / v2.4 (MP3) and Vorbis comments (Opus, FLAC), embedded cover art or
+* **Reads your tags properly.** ID3v1 / v2.2 / v2.3 / v2.4 (MP3), Vorbis comments (Opus, FLAC) and MP4 atoms (M4A), embedded cover art or
   a `cover.jpg` / `folder.jpg` in the folder, multi-disc albums with "Disc N" headers.
 * **Tiny.** 450 KB to 600 KB depending on the build (1.6 MB for the one file that fits everything). It fits on the
   cramped system partition of an old iOS 4 install.
@@ -59,7 +65,7 @@ Screens: 320x480 up to 430x932 points, all portrait.
 > notch, the Dynamic Island) are handled in code and have not been seen on a real device yet. The 3G / 4G and the other
 > iOS versions run the same code and should work, but nobody has tried them. The 64-bit build needs a jailbreak that
 > allows ad-hoc signed apps (checkra1n, palera1n, Dopamine, ...) or TrollStore. Please [open an issue](../../issues) if
-> something is off, with your device and iOS version. FLAC is the newest feature and has had the least real-device time.
+> something is off, with your device and iOS version. The equalizer, M4A playback and the iTunes folder are the newest features and have had the least real-device time.
 
 ## Install
 
@@ -149,7 +155,8 @@ else is installed. To update, install the new `.ipa` over the old one; to remove
 scans in the background, with a progress bar, and remembers the result, so later launches are instant.
 **Settings > Rescan Library** picks up new files.
 
-Supported: `.mp3`, `.opus`, `.flac`. (`.m4a` / AAC and Ogg Vorbis are not supported yet.)
+Supported: `.mp3`, `.m4a` / `.m4b` (AAC and Apple Lossless), `.opus`, `.flac`. (Ogg Vorbis and copy-protected `.m4p` files are not supported.)
+Songs synced to the device by iTunes are found automatically (turn it off in Settings > Include iTunes Music).
 
 **Tag your files first (highly recommended).** Cadenza builds its albums, artists and covers from the tags inside your
 files, so untagged or badly tagged music ends up in the wrong place or shows up as "Unknown". Before you copy anything over,
@@ -162,7 +169,8 @@ also mean multi-disc albums group correctly and the Albums shelves look their be
 ## Things worth knowing
 
 * Gapless works between two Opus tracks or two FLAC tracks of the same album, played in order, shuffle off.
-  Mixed formats and MP3 fall back to a normal track change.
+  Mixed formats, MP3 and M4A fall back to a normal track change.
+* M4A: mono and stereo only (no 5.1 files); DRM-protected iTunes Store purchases (`.m4p`) cannot be played.
 * FLAC: mono and stereo, anything above 16 bit is reduced to 16 bit. ReplayGain tags are not used yet.
 * Everything is designed to run on 128 MB of RAM and a 532 MHz CPU. 24-bit / 96 kHz FLAC plays but uses a fair bit of
   CPU on the slowest devices; CD-quality is comfortable.

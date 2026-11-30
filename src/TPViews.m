@@ -24,17 +24,68 @@ static void TPInitFonts(void) {
     sFGridSub = [[TPTheme font:12] retain];
 }
 
-// Header buttons (accent fill, capsule). Flat themes keep the plain coloured view the caller set up; glass themes swap
-// in pre-rendered glossy images instead.
+void TPSetDimButtonImage(UIButton *b, UIImage *img) {
+    b.adjustsImageWhenHighlighted = NO;
+    b.showsTouchWhenHighlighted = NO;
+    UIImage *dim = nil;
+    if (img) {
+        UIGraphicsBeginImageContextWithOptions(img.size, NO, img.scale);
+        [img drawAtPoint:CGPointZero blendMode:kCGBlendModeNormal alpha:0.4f];
+        dim = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    }
+    [b setImage:img forState:UIControlStateNormal];
+    [b setImage:dim forState:UIControlStateHighlighted];
+}
+
+void TPDimTitleOnPress(UIButton *b) {
+    b.showsTouchWhenHighlighted = NO;
+    [b setTitleColor:[[b titleColorForState:UIControlStateNormal] colorWithAlphaComponent:0.35f] forState:UIControlStateHighlighted];
+}
+
+// A flat colour as a stretchable picture (pressed backgrounds).
+static UIImage *TPFlatImage(UIColor *color) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(2, 2), YES, 1.0f);
+    [color setFill];
+    UIRectFill(CGRectMake(0, 0, 2, 2));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [img stretchableImageWithLeftCapWidth:1 topCapHeight:1];
+}
+
+// A flat accent capsule, pressed = darker.
+static UIImage *TPFlatCapsule(CGSize sz, BOOL pressed) {
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    TPAddRoundedRect(c, CGRectMake(0, 0, sz.width, sz.height), sz.height / 2);
+    [[TPTheme accent] setFill];
+    CGContextFillPath(c);
+    if (pressed) {
+        TPAddRoundedRect(c, CGRectMake(0, 0, sz.width, sz.height), sz.height / 2);
+        [[UIColor colorWithWhite:0 alpha:0.35f] setFill];
+        CGContextFillPath(c);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
+// Header buttons (accent fill, capsule): pre-rendered pictures, darker while pressed. Glass themes use the glossy ones,
+// flat themes a plain accent capsule.
 static void TPStyleAccentButton(UIButton *b) {
-    if (![TPTheme glossButtons]) return;
     CGSize sz = b.frame.size;
+    b.showsTouchWhenHighlighted = NO;
     b.backgroundColor = [UIColor clearColor];
     b.layer.cornerRadius = 0;
-    [b setBackgroundImage:[TPTheme glossImageSize:sz radius:sz.height / 2 color:[TPTheme accent] pressed:NO] forState:UIControlStateNormal];
-    [b setBackgroundImage:[TPTheme glossImageSize:sz radius:sz.height / 2 color:[TPTheme accent] pressed:YES] forState:UIControlStateHighlighted];
-    [b setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.35f] forState:UIControlStateNormal];
-    b.titleLabel.shadowOffset = CGSizeMake(0, -1);
+    if ([TPTheme glossButtons]) {
+        [b setBackgroundImage:[TPTheme glossImageSize:sz radius:sz.height / 2 color:[TPTheme accent] pressed:NO] forState:UIControlStateNormal];
+        [b setBackgroundImage:[TPTheme glossImageSize:sz radius:sz.height / 2 color:[TPTheme accent] pressed:YES] forState:UIControlStateHighlighted];
+        [b setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.35f] forState:UIControlStateNormal];
+        b.titleLabel.shadowOffset = CGSizeMake(0, -1);
+    } else {
+        [b setBackgroundImage:TPFlatCapsule(sz, NO) forState:UIControlStateNormal];
+        [b setBackgroundImage:TPFlatCapsule(sz, YES) forState:UIControlStateHighlighted];
+    }
 }
 
 #pragma mark - TPListRowView
@@ -455,7 +506,6 @@ static void TPStyleAccentButton(UIButton *b) {
         [actionButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
         actionButton.imageEdgeInsets = UIEdgeInsetsMake(0, -6, 0, 0);
         TPStyleAccentButton(actionButton);
-        actionButton.showsTouchWhenHighlighted = ![TPTheme glossButtons];
         actionButton.hidden = YES;
         [self addSubview:actionButton];
         [actionButton release];
@@ -481,23 +531,25 @@ static void TPStyleAccentButton(UIButton *b) {
     if ((self = [super initWithFrame:CGRectMake(0, 0, w, 48)])) {
         self.backgroundColor = [TPTheme background];
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-        UIView *bg = [[UIView alloc] initWithFrame:CGRectMake(12, 6, w - 24, 34)];
+        UIView *bg;
         if ([TPTheme glossHeaders]) {
-            // capsule: inset glass with a thin blue outline
-            bg.backgroundColor = [UIColor colorWithPatternImage:[TPTheme fieldStripHeight:34]];
-            bg.layer.cornerRadius = 17;
-            bg.layer.borderWidth = 1;
-            bg.layer.borderColor = [[[TPTheme accent] colorWithAlphaComponent:0.45f] CGColor];
+            // capsule: inset glass with a thin blue outline, one stretchable picture (no layer corner clipping)
+            bg = [[UIImageView alloc] initWithImage:[TPTheme fieldCapsuleHeight:34]];
+            bg.frame = CGRectMake(12, 6, w - 24, 34);
         } else {
+            bg = [[UIView alloc] initWithFrame:CGRectMake(12, 6, w - 24, 34)];
             bg.backgroundColor = [TPTheme surface];
             bg.layer.cornerRadius = 10;
         }
         bg.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        bg.userInteractionEnabled = NO;
         [self addSubview:bg];
+        capsule = bg;                       // owned by this view
         [bg release];
         UIImageView *iv = [[UIImageView alloc] initWithImage:[TPTheme icon:TPIconSearch size:16 color:[TPTheme textSecondary]]];
         iv.frame = CGRectMake(22, 15, 16, 16);
         [self addSubview:iv];
+        glass = iv;
         [iv release];
         field = [[TPPlaceholderField alloc] initWithFrame:CGRectMake(44, 6, w - 44 - 20, 34)];
         field.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -514,6 +566,35 @@ static void TPStyleAccentButton(UIButton *b) {
         [field release];
     }
     return self;
+}
+
+- (void)setTarget:(id)t action:(SEL)a {
+    target = t; action = a;
+    field.userInteractionEnabled = (a == NULL);
+}
+
+- (void)setPressed:(BOOL)p {
+    if (p == pressed) return;
+    pressed = p;
+    CGFloat al = p ? 0.4f : 1.0f;           // fades towards the page colour, like the other buttons
+    capsule.alpha = al; glass.alpha = al; field.alpha = al;
+}
+- (BOOL)touchInside:(UITouch *)t { return CGRectContainsPoint(CGRectInset(self.bounds, -10, -10), [t locationInView:self]); }
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (action) [self setPressed:YES]; else [super touchesBegan:touches withEvent:event];
+}
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (action) { if (pressed && ![self touchInside:[touches anyObject]]) [self setPressed:NO]; }
+    else [super touchesMoved:touches withEvent:event];
+}
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (!action) { [super touchesEnded:touches withEvent:event]; return; }
+    BOOL hit = pressed;
+    [self setPressed:NO];
+    if (hit && target) [target performSelector:action];
+}
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (action) [self setPressed:NO]; else [super touchesCancelled:touches withEvent:event];
 }
 @end
 
@@ -850,18 +931,16 @@ void TPMakeResponsive(UIScrollView *sv) {
         playButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
         playButton.frame = CGRectMake(w - 100, 8, 44, 42);
         playButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-        playButton.showsTouchWhenHighlighted = YES;
         [playButton addTarget:self action:@selector(playTapped) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:playButton];
         [playButton release];
         nextButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
         nextButton.frame = CGRectMake(w - 52, 8, 44, 42);
         nextButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-        nextButton.showsTouchWhenHighlighted = YES;
         if ([TPTheme glossOrbs])
-            [nextButton setImage:[TPTheme orbIcon:TPIconNext diameter:32 iconSize:18 silver:YES] forState:UIControlStateNormal];
+            TPSetDimButtonImage(nextButton, [TPTheme orbIcon:TPIconNext diameter:32 iconSize:18 silver:YES]);
         else
-            [nextButton setImage:[TPTheme icon:TPIconNext size:26 color:[TPTheme textPrimary]] forState:UIControlStateNormal];
+            TPSetDimButtonImage(nextButton, [TPTheme icon:TPIconNext size:26 color:[TPTheme textPrimary]]);
         [nextButton addTarget:self action:@selector(nextTapped) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:nextButton];
         [nextButton release];
@@ -891,10 +970,9 @@ void TPMakeResponsive(UIScrollView *sv) {
 - (void)refresh {
     BOOL playing = [[TPPlayer shared] isPlaying];
     if ([TPTheme glossOrbs])
-        [playButton setImage:[TPTheme orbIcon:(playing ? TPIconPause : TPIconPlay) diameter:38 iconSize:22] forState:UIControlStateNormal];
+        TPSetDimButtonImage(playButton, [TPTheme orbIcon:(playing ? TPIconPause : TPIconPlay) diameter:38 iconSize:22]);
     else
-        [playButton setImage:[TPTheme icon:(playing ? TPIconPause : TPIconPlay) size:26 color:[TPTheme textPrimary]]
-                    forState:UIControlStateNormal];
+        TPSetDimButtonImage(playButton, [TPTheme icon:(playing ? TPIconPause : TPIconPlay) size:26 color:[TPTheme textPrimary]]);
     [self setNeedsDisplay];
     [self updateProgress];
 }
@@ -1081,7 +1159,10 @@ void TPMakeResponsive(UIScrollView *sv) {
     if (self.window) {
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artLoaded:)
                                                      name:TPArtworkDidLoadNotification object:nil];
-        [self setNeedsDisplay];      // the cover may have loaded while this tile was off screen
+        // The cover may have loaded while this tile was off screen. A tile that already shows it keeps its bitmap: the
+        // shelves leave the window whenever the table scrolls past them, and redrawing all ~60 tiles when they came back
+        // (cover + two strings each) froze the 2G for half a second.
+        if (!drewCover) [self setNeedsDisplay];
     }
 }
 
@@ -1101,7 +1182,12 @@ void TPMakeResponsive(UIScrollView *sv) {
     [[TPTheme background] setFill];
     CGContextFillRect(c, self.bounds);
     CGRect ar = CGRectMake(0, 0, side, side);
-    UIImage *img = [[TPArtworkStore shared] smallForAlbum:album size:side circle:NO];
+    // Every tile of every shelf is drawn when the page is built, including those scrolled out of sight sideways or sitting
+    // below the fold: those covers load after the visible ones instead of in front of them.
+    BOOL visible = NO;
+    if (self.window) visible = CGRectIntersectsRect([self convertRect:self.bounds toView:nil], self.window.bounds);
+    UIImage *img = [[TPArtworkStore shared] smallForAlbum:album size:side circle:NO background:!visible];
+    drewCover = (img != nil);
     if (img) {
         [img drawAtPoint:CGPointZero];
     } else {
@@ -1177,7 +1263,6 @@ static const CGFloat kArtistHeaderHeight = 274.0f;
         shuffleButton.layer.cornerRadius = 15;
         shuffleButton.titleLabel.font = [TPTheme boldFont:14];
         TPStyleAccentButton(shuffleButton);
-        shuffleButton.showsTouchWhenHighlighted = ![TPTheme glossButtons];
         [shuffleButton setTitle:@"Shuffle" forState:UIControlStateNormal];
         [shuffleButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [shuffleButton setImage:[TPTheme icon:TPIconShuffle size:16 color:[UIColor whiteColor]] forState:UIControlStateNormal];
@@ -1285,7 +1370,7 @@ static const CGFloat kSheetRow = 52.0f;
         [b setBackgroundImage:[TPTheme glassBarSize:CGSizeMake(w, kSheetRow) color:[TPTheme surfaceHighlight]] forState:UIControlStateHighlighted];
     } else {
         [b setBackgroundImage:nil forState:UIControlStateNormal];
-        b.showsTouchWhenHighlighted = YES;
+        [b setBackgroundImage:TPFlatImage([TPTheme surfaceHighlight]) forState:UIControlStateHighlighted];
     }
     return b;
 }
@@ -1362,6 +1447,8 @@ static const CGFloat kAlbumCover = 190.0f;
     target = t; playAction = play; shuffleAction = shuffle;
 }
 
+- (void)setArtistAction:(SEL)a { artistAction = a; }
+
 - (void)setTitle:(NSString *)t { [title release]; title = [t copy]; [self setNeedsDisplay]; }
 - (void)setArtist:(NSString *)a { [artist release]; artist = [a copy]; [self setNeedsDisplay]; }
 - (void)setMeta:(NSString *)m { [meta release]; meta = [m copy]; [self setNeedsDisplay]; }
@@ -1426,7 +1513,7 @@ static const CGFloat kAlbumCover = 190.0f;
     UILineBreakMode lb = UILineBreakModeTailTruncation;
     [[TPTheme textPrimary] set];
     [title drawInRect:CGRectMake(14, 206, w - 28, 26) withFont:[TPTheme boldFont:20] lineBreakMode:lb alignment:UITextAlignmentCenter];
-    [[TPTheme accent] set];
+    [(pressed == 3 ? [[TPTheme accent] colorWithAlphaComponent:0.4f] : [TPTheme accent]) set];       // dims while touched
     [artist drawInRect:CGRectMake(14, 233, w - 28, 22) withFont:[TPTheme font:16] lineBreakMode:lb alignment:UITextAlignmentCenter];
     [[TPTheme textSecondary] set];
     [meta drawInRect:CGRectMake(14, 257, w - 28, 16) withFont:[TPTheme font:12] lineBreakMode:lb alignment:UITextAlignmentCenter];
@@ -1438,12 +1525,20 @@ static const CGFloat kAlbumCover = 190.0f;
 - (int)pillAt:(CGPoint)p {
     if (CGRectContainsPoint(CGRectInset([self pillRect:1], -4, -4), p)) return 1;
     if (CGRectContainsPoint(CGRectInset([self pillRect:2], -4, -4), p)) return 2;
+    if (artistAction && [artist length]) {
+        // the name itself (centered), a bit padded so a thumb can hit it
+        CGFloat w = self.bounds.size.width;
+        CGFloat tw = [artist sizeWithFont:[TPTheme font:16]].width;
+        if (tw > w - 28) tw = w - 28;
+        CGRect r = CGRectMake(floorf((w - tw) / 2), 233, tw, 22);
+        if (CGRectContainsPoint(CGRectInset(r, -12, -6), p)) return 3;
+    }
     return 0;
 }
 - (void)setPressed:(int)p {
     if (p == pressed) return;
     pressed = p;
-    [self setNeedsDisplayInRect:CGRectMake(0, 280, self.bounds.size.width, 54)];
+    [self setNeedsDisplayInRect:CGRectMake(0, 228, self.bounds.size.width, 106)];
 }
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
     [self setPressed:[self pillAt:[[touches anyObject] locationInView:self]]];
@@ -1456,7 +1551,7 @@ static const CGFloat kAlbumCover = 190.0f;
     int was = pressed;
     [self setPressed:0];
     if (hit && hit == was && target) {
-        SEL a = (hit == 1) ? playAction : shuffleAction;
+        SEL a = (hit == 1) ? playAction : (hit == 2 ? shuffleAction : artistAction);
         if (a) [target performSelector:a];
     }
 }

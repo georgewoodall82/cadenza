@@ -19,7 +19,9 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px);
     NSCache *smallCache;          // list-row art baked at display size (rounded or circular)
     NSCache *cardCache;           // finished album-grid cards (cover + text), see cardForAlbum:
     NSMutableArray *stack;        // pending requests, newest last (LIFO keeps scrolling snappy)
+    NSMutableArray *lowStack;     // requests for covers that are not on screen yet: only served when `stack` is empty
     NSMutableSet *pending;
+    NSMutableSet *dropped;        // albums whose request was thrown away because the queue was full (guarded by cond)
     NSMutableSet *missing;
     NSCondition *cond;
     NSString *dir;
@@ -37,6 +39,9 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px);
 - (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side;
 // Cover for list rows, pre-rendered at exactly `size` points (circle = artist style). Same miss behaviour.
 - (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle;
+// background = the view is not visible right now (a shelf tile scrolled out of sight): the cover is still loaded, but only
+// after everything on screen, so the first screen does not wait behind covers nobody can see.
+- (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle background:(BOOL)background;
 - (BOOL)albumHasNoArtwork:(TPAlbum *)album;
 
 - (void)purgeMemory;

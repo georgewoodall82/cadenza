@@ -33,6 +33,7 @@ static void TPQueueCallback(void *ud, AudioQueueRef q, AudioQueueBufferRef buf) 
         pthread_mutex_init(&mu, NULL);
         pthread_cond_init(&cv, NULL);
         pthread_cond_init(&doneCV, NULL);
+        TPEQFilterInit(&eq);
     }
     return self;
 }
@@ -42,6 +43,7 @@ static void TPQueueCallback(void *ud, AudioQueueRef q, AudioQueueBufferRef buf) 
     [(id)nextSource release];
     [curPath release]; [nextPathStr release]; [swapPath release];
     free(ring);
+    TPEQFilterFree(&eq);
     pthread_mutex_destroy(&mu);
     pthread_cond_destroy(&cv);
     pthread_cond_destroy(&doneCV);
@@ -181,6 +183,7 @@ static void TPQueueCallback(void *ud, AudioQueueRef q, AudioQueueBufferRef buf) 
         if (first > n) first = n;
         memcpy(dst, ring + (size_t)ringRd * channels, (size_t)first * bpf);
         if (n > first) memcpy(dst + (size_t)first * channels, ring, (size_t)(n - first) * bpf);
+        TPEQProcess(&eq, dst, n, channels, (int)rate);        // no-op unless the equalizer is on and not flat
         ringRd = (ringRd + n) % ringCap;
         ringCount -= n;
         consumed += n;
@@ -343,6 +346,7 @@ static void TPQueueCallback(void *ud, AudioQueueRef q, AudioQueueBufferRef buf) 
     if (tf > 0 && target > tf) target = tf;
     pthread_mutex_lock(&mu);
     ringRd = ringWr = ringCount = 0;
+    TPEQFilterReset(&eq);                        // no filter memory from the old position
     outstanding = 0;
     queued = 0;
     consumed = target;

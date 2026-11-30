@@ -77,7 +77,7 @@ static const TPThemeDef kThemes[] = {
     {
         "applemusic.light", "Apple Music Light",
         UIStatusBarStyleDefault, UIScrollViewIndicatorStyleBlack, UIKeyboardAppearanceDefault,
-        0.45f, 0.55f,  0.50f, 0.50f,
+        0.62f, 0.38f,  0.50f, 0.50f,
         0, 8.0f,
         {
             [TPCBackground]       = RGB(255, 255, 255),
@@ -113,7 +113,7 @@ static const TPThemeDef kThemes[] = {
     {
         "frutigeraero", "Frutiger Aero",
         UIStatusBarStyleDefault, UIScrollViewIndicatorStyleBlack, UIKeyboardAppearanceDefault,
-        0.45f, 0.55f,  0.50f, 0.50f,
+        0.62f, 0.38f,  0.50f, 0.50f,
         TPGlossButtons | TPGlossBars | TPGlossTracks | TPGlossOrbs | TPGlossCovers | TPGlossHeaders, 13.0f,
         {
             [TPCBackground]       = RGB(240, 247, 253),

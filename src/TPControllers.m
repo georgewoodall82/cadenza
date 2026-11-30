@@ -5,6 +5,7 @@
 #import "TPPlayer.h"
 #import "TPTheme.h"
 #import "TPHistory.h"
+#import "TPEqualizer.h"
 #import <QuartzCore/QuartzCore.h>
 
 #pragma mark - helpers
@@ -177,6 +178,15 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
 
 - (void)playerChanged { [self reloadIfVisible]; }
 
+// The search bars on the tabs are only buttons: tapping one opens the global search page (which has the real field).
+- (void)openSearch {
+    UINavigationController *nav = self.navigationController;
+    if (!nav || [nav.topViewController isKindOfClass:[TPSearchController class]]) return;
+    TPSearchController *vc = [[TPSearchController alloc] init];
+    [nav pushViewController:vc animated:NO];
+    [vc release];
+}
+
 - (void)updateEmptyState {
     BOOL empty = [self isEmpty];
     emptyView.hidden = !empty;
@@ -215,7 +225,7 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
 - (NSString *)screenTitle { return @"Songs"; }
 
 - (void)dealloc {
-    [letters release]; [sections release]; [filtered release]; [headerCache release];
+    [letters release]; [sections release]; [headerCache release];
     [super dealloc];
 }
 
@@ -236,13 +246,11 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     [th release];
     search = [[TPSearchField alloc] initWithWidth:w];
     search.frame = CGRectMake(0, 62, w, 48);
-    search.field.delegate = self;
+    [search setTarget:self action:@selector(openSearch)];      // the bar is a button: tap = open the search page
     [hv addSubview:search];
     [search release];
     table.tableHeaderView = hv;
     [hv release];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(searchChanged:)
-                                                 name:UITextFieldTextDidChangeNotification object:search.field];
 
     TPIndexBar *ib = [[TPIndexBar alloc] initWithFrame:CGRectMake(w - 20, 70, 20, self.view.bounds.size.height - 80)];
     ib.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleHeight;
@@ -253,7 +261,7 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
 }
 
 - (void)indexBar:(id)bar didSelectIndex:(int)idx {
-    if (filtered || idx >= (int)[sections count]) return;
+    if (idx >= (int)[sections count]) return;
     [table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:idx]
                  atScrollPosition:UITableViewScrollPositionTop animated:NO];
 }
@@ -264,8 +272,6 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     TPBucket(all, @"sortTitle", &l, &s);
     [letters release]; letters = [l retain];
     [sections release]; sections = [s retain];
-    [filtered release]; filtered = nil;
-    search.field.text = @"";
     header.subtitleLabel.text = [all count] ? [NSString stringWithFormat:@"%d songs", (int)[all count]] : @"";
     TPIndexBar *ib = (TPIndexBar *)[self.view viewWithTag:77];
     ib.letters = letters;
@@ -273,46 +279,21 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     [super libraryChanged];
 }
 
-- (void)searchChanged:(NSNotification *)n {
-    NSString *q = [[search.field.text lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    [filtered release];
-    filtered = nil;
-    if ([q length]) {
-        NSMutableArray *r = [NSMutableArray array];
-        for (TPTrack *t in [TPLibrary shared].tracks)
-            if ([[t searchKey] rangeOfString:q].location != NSNotFound) [r addObject:t];
-        filtered = [r retain];
-        header.subtitleLabel.text = [NSString stringWithFormat:@"%d results", (int)[r count]];
-    } else {
-        header.subtitleLabel.text = [NSString stringWithFormat:@"%d songs", (int)[[TPLibrary shared].tracks count]];
-    }
-    [self view];
-    ((TPIndexBar *)[self.view viewWithTag:77]).hidden = (filtered != nil || [letters count] < 2);
-    [table reloadData];
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
-- (void)scrollViewWillBeginDragging:(UIScrollView *)sv { [search.field resignFirstResponder]; }
-
 - (void)shuffleAll {
-    NSArray *list = filtered ? filtered : [TPLibrary shared].tracks;
-    [[TPPlayer shared] playTracksShuffled:list];
+    [[TPPlayer shared] playTracksShuffled:[TPLibrary shared].tracks];
 }
 
 - (TPTrack *)trackAtIndexPath:(NSIndexPath *)ip {
-    if (filtered) return [filtered objectAtIndex:ip.row];
     return [[sections objectAtIndex:ip.section] objectAtIndex:ip.row];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return filtered ? 1 : (NSInteger)[sections count]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return (NSInteger)[sections count]; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
-    if (filtered) return (NSInteger)[filtered count];
     return (NSInteger)[[sections objectAtIndex:s] count];
 }
 - (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 56; }
-- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return filtered ? 0 : 28; }
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return 28; }
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s {
-    if (filtered) return nil;
     return TPHeaderFor(headerCache, [letters objectAtIndex:s], tv.bounds.size.width);
 }
 
@@ -329,9 +310,8 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    [search.field resignFirstResponder];
     TPTrack *t = [self trackAtIndexPath:ip];
-    NSArray *list = filtered ? filtered : [TPLibrary shared].tracks;
+    NSArray *list = [TPLibrary shared].tracks;
     NSUInteger found = [list indexOfObjectIdenticalTo:t];       // NSNotFound is not an int on 64-bit
     int idx = found == NSNotFound ? 0 : (int)found;
     [[TPPlayer shared] playTracks:list startIndex:idx];
@@ -391,7 +371,7 @@ static NSArray *TPRandomPick(NSArray *src, int n) {
 
 - (void)dealloc {
     [ordered release]; [sectionTitles release]; [sections release]; [indexTitles release]; [indexTargets release];
-    [filtered release]; [albumByKey release]; [shelfSpecs release]; [discoverPick release]; [throwbackPick release];
+    [albumByKey release]; [shelfSpecs release]; [discoverPick release]; [throwbackPick release];
     [throwbackTitle release]; [headerCache release]; [shelvesView release]; [controlsView release]; [shelfSig release];
     [super dealloc];
 }
@@ -418,7 +398,7 @@ static NSArray *TPRandomPick(NSArray *src, int n) {
     [th release];
     search = [[TPSearchField alloc] initWithWidth:w];
     search.frame = CGRectMake(0, 62, w, 48);
-    search.field.delegate = self;
+    [search setTarget:self action:@selector(openSearch)];      // the bar is a button: tap = open the search page
     [headerView addSubview:search];
     [search release];
     table.tableHeaderView = headerView;
@@ -436,10 +416,10 @@ static NSArray *TPRandomPick(NSArray *src, int n) {
     viewToggle = [UIButton buttonWithType:UIButtonTypeCustom];
     viewToggle.frame = CGRectMake(w - 170, 4, 156, 28);
     viewToggle.titleLabel.font = [TPTheme font:14];
-    viewToggle.showsTouchWhenHighlighted = YES;
     viewToggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
     [viewToggle setTitle:gridMode ? @"Show as List" : @"Show as Grid" forState:UIControlStateNormal];
     [viewToggle setTitleColor:[TPTheme accent] forState:UIControlStateNormal];
+    TPDimTitleOnPress(viewToggle);
     [viewToggle addTarget:self action:@selector(toggleView) forControlEvents:UIControlEventTouchUpInside];
     [controlsView addSubview:viewToggle];
     sortBar = [[TPSegmentBar alloc] initWithFrame:CGRectMake(0, 36, w, 42)
@@ -448,8 +428,6 @@ static NSArray *TPRandomPick(NSArray *src, int n) {
     [sortBar addTarget:self action:@selector(sortChanged:) forControlEvents:UIControlEventValueChanged];
     [controlsView addSubview:sortBar];
     [sortBar release];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(searchChanged:)
-                                                 name:UITextFieldTextDidChangeNotification object:search.field];
 
     TPIndexBar *ib = [[TPIndexBar alloc] initWithFrame:CGRectMake(w - 20, 70, 20, self.view.bounds.size.height - 80)];
     ib.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleHeight;
@@ -569,10 +547,10 @@ static NSString *TPDecadeLabel(int year) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.frame = CGRectMake(w - 100, 4, 90, 26);
         b.titleLabel.font = [TPTheme font:14];
-        b.showsTouchWhenHighlighted = YES;
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
         [b setTitle:@"Shuffle" forState:UIControlStateNormal];
         [b setTitleColor:[TPTheme accent] forState:UIControlStateNormal];
+        TPDimTitleOnPress(b);
         [b addTarget:self action:@selector(rerollDiscover) forControlEvents:UIControlEventTouchUpInside];
         [v addSubview:b];
     }
@@ -598,7 +576,6 @@ static NSString *TPDecadeLabel(int year) {
 }
 
 - (void)shelfTileTapped:(TPShelfTile *)tile {
-    [search.field resignFirstResponder];
     TPPushAlbum(self, tile.album, @"Albums");
 }
 
@@ -689,34 +666,20 @@ static NSString *TPDecadeLabel(int year) {
     [sections release]; sections = [s retain];
     [indexTitles release]; indexTitles = [idxTitles retain];
     [indexTargets release]; indexTargets = [idxTargets retain];
-    [self applySearch];
-    [self updateIndexBar];
-}
-
-- (void)applySearch {
-    NSString *q = [[search.field.text lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    [filtered release];
-    filtered = nil;
-    if ([q length]) {
-        NSMutableArray *r = [NSMutableArray array];
-        for (TPAlbum *al in ordered)
-            if ([al.searchKey rangeOfString:q].location != NSNotFound) [r addObject:al];
-        filtered = [r retain];
-    }
     [self updateSubtitle];
+    [self updateIndexBar];
 }
 
 - (void)updateSubtitle {
     int n = (int)[ordered count];
-    if (filtered) header.subtitleLabel.text = [NSString stringWithFormat:@"%d result%@", (int)[filtered count], [filtered count] == 1 ? @"" : @"s"];
-    else header.subtitleLabel.text = n ? [NSString stringWithFormat:@"%d albums", n] : @"";
+    header.subtitleLabel.text = n ? [NSString stringWithFormat:@"%d albums", n] : @"";
 }
 
 - (void)updateIndexBar {
     if (![self isViewLoaded]) return;
     TPIndexBar *ib = (TPIndexBar *)[self.view viewWithTag:kAlbumTag];
     ib.letters = indexTitles;
-    ib.hidden = (filtered != nil || [indexTitles count] < 2);
+    ib.hidden = ([indexTitles count] < 2);
 }
 
 - (void)libraryChanged {
@@ -731,7 +694,7 @@ static NSString *TPDecadeLabel(int year) {
 
 // What you played since last time shows up in the shelves.
 - (void)viewWillAppear:(BOOL)animated {
-    if ([ordered count] && !filtered && [self rebuildShelves]) {
+    if ([ordered count] && [self rebuildShelves]) {
         [self refreshShelvesView];
         needsReload = YES;
     }
@@ -748,7 +711,6 @@ static NSString *TPDecadeLabel(int year) {
 - (void)sortChanged:(TPSegmentBar *)bar {
     sortMode = bar.selectedIndex;
     [[NSUserDefaults standardUserDefaults] setInteger:sortMode forKey:kAlbumSortKey];
-    [search.field resignFirstResponder];
     [self rebuild];
     [table reloadData];
     // stay at the start of the library (the "All Albums" row), not back at the shelves
@@ -759,30 +721,11 @@ static NSString *TPDecadeLabel(int year) {
     gridMode = !gridMode;
     [[NSUserDefaults standardUserDefaults] setBool:gridMode forKey:kAlbumViewKey];
     [viewToggle setTitle:gridMode ? @"Show as List" : @"Show as Grid" forState:UIControlStateNormal];
-    [search.field resignFirstResponder];
     [table reloadData];
 }
-
-- (void)searchChanged:(NSNotification *)n {
-    [self applySearch];
-    [self updateIndexBar];
-    if (filtered && [filtered count] == 0) {
-        CGFloat top = table.tableHeaderView.frame.size.height + 10;
-        CGRect b = self.view.bounds;
-        emptyView.frame = CGRectMake(0, top, b.size.width, b.size.height - top);
-        [emptyView setHeadline:@"No Results" body:@"No album matches your search."];
-        emptyView.hidden = NO;
-    } else {
-        [self updateEmptyState];
-    }
-    [table reloadData];
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
-- (void)scrollViewWillBeginDragging:(UIScrollView *)sv { [search.field resignFirstResponder]; }
 
 - (void)indexBar:(id)bar didSelectIndex:(int)idx {
-    if (filtered || idx >= (int)[indexTargets count]) return;
+    if (idx >= (int)[indexTargets count]) return;
     int sec = [[indexTargets objectAtIndex:idx] intValue];
     if (sec >= (int)[sections count]) return;
     [table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:sec + 2]
@@ -792,34 +735,32 @@ static NSString *TPDecadeLabel(int year) {
 #pragma mark - table
 
 // Sections: 0 = shelves, 1 = "All Albums" controls, 2... = the library (letters / years / ages).
-// While searching there is only one section: the results.
-- (NSArray *)albumsInSection:(NSInteger)s { return filtered ? filtered : [sections objectAtIndex:s - 2]; }
+- (NSArray *)albumsInSection:(NSInteger)s { return [sections objectAtIndex:s - 2]; }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return filtered ? 1 : 2 + (NSInteger)[sections count]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2 + (NSInteger)[sections count]; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
-    if (!filtered) {
-        if (s == 0) return shelvesView ? 1 : 0;
-        if (s == 1) return [ordered count] ? 1 : 0;
-    }
+    if (s == 0) return shelvesView ? 1 : 0;
+    if (s == 1) return [ordered count] ? 1 : 0;
     NSInteger n = (NSInteger)[[self albumsInSection:s] count];
     return gridMode ? (n + 1) / 2 : n;
 }
 - (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
-    if (!filtered) {
-        if (ip.section == 0) return kShelfHeight * [shelfSpecs count];
-        if (ip.section == 1) return 82;
-    }
+    if (ip.section == 0) return kShelfHeight * [shelfSpecs count];
+    if (ip.section == 1) return 82;
     return gridMode ? [TPAlbumGridRowView rowHeightForWidth:tv.bounds.size.width] : 64;
 }
-- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return (filtered || s < 2) ? 0 : 28; }
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return s < 2 ? 0 : 28; }
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s {
-    if (filtered || s < 2) return nil;
+    if (s < 2) return nil;
     return TPHeaderFor(headerCache, [sectionTitles objectAtIndex:s - 2], tv.bounds.size.width);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
-    if (!filtered && ip.section < 2) {
-        static NSString *hid = @"holder";
+    if (ip.section < 2) {
+        // One identifier per row: with a shared one the table handed the shelves cell to the controls row (and back),
+        // re-parenting the big shelves view each time it scrolled into sight (a visible hitch on the way up).
+        static NSString *hidShelves = @"holderShelves", *hidControls = @"holderControls";
+        NSString *hid = (ip.section == 0) ? hidShelves : hidControls;
         UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:hid];
         if (!cell) {
             cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:hid] autorelease];
@@ -863,15 +804,13 @@ static NSString *TPDecadeLabel(int year) {
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    if (!gridMode && (filtered || ip.section >= 2)) {
-        [search.field resignFirstResponder];
+    if (!gridMode && ip.section >= 2) {
         [self albumGridDidSelectAlbum:[[self albumsInSection:ip.section] objectAtIndex:ip.row]];
     }
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
 
 - (void)albumGridDidSelectAlbum:(TPAlbum *)a {
-    [search.field resignFirstResponder];
     TPPushAlbum(self, a, @"Albums");
 }
 @end
@@ -900,9 +839,19 @@ static NSString *TPDecadeLabel(int year) {
     [super loadView];
     CGFloat w = self.view.bounds.size.width;
     headerCache = [[NSMutableDictionary alloc] init];
-    header = [[TPTitleHeader alloc] initWithTitle:@"Artists" width:w];
-    table.tableHeaderView = header;
-    [header release];
+    UIView *hv = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 110)];
+    hv.backgroundColor = [TPTheme background];
+    TPTitleHeader *th = [[TPTitleHeader alloc] initWithTitle:@"Artists" width:w];
+    header = th;
+    [hv addSubview:th];
+    [th release];
+    TPSearchField *search = [[TPSearchField alloc] initWithWidth:w];
+    search.frame = CGRectMake(0, 62, w, 48);
+    [search setTarget:self action:@selector(openSearch)];      // the bar is a button: tap = open the search page
+    [hv addSubview:search];
+    [search release];
+    table.tableHeaderView = hv;
+    [hv release];
     TPIndexBar *ib = [[TPIndexBar alloc] initWithFrame:CGRectMake(w - 20, 70, 20, self.view.bounds.size.height - 80)];
     ib.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleHeight;
     ib.delegate = (id<TPIndexBarDelegate>)self;
@@ -955,6 +904,384 @@ static NSString *TPDecadeLabel(int year) {
     TPArtistDetailController *vc = [[TPArtistDetailController alloc] initWithArtist:a backTitle:@"Artists"];
     [self.navigationController pushViewController:vc animated:YES];
     [vc release];
+}
+@end
+
+#pragma mark - Global search
+
+enum { TPKindArtist = 0, TPKindAlbum = 1, TPKindSong = 2 };
+static const int kSearchLimit[3] = {3, 4, 6};          // rows per group before "Show all N"
+static const CGFloat kSearchBarH = 48;
+
+static BOOL TPKeyHasAll(NSString *key, NSArray *tokens) {
+    for (NSString *t in tokens) if ([key rangeOfString:t].location == NSNotFound) return NO;
+    return YES;
+}
+
+// Hits whose sort key starts with the first word come first; otherwise the library order (alphabetical) is kept.
+static NSArray *TPRankHits(NSArray *hits, NSString *keyPath, NSString *first) {
+    NSMutableArray *front = [NSMutableArray array], *rest = [NSMutableArray array];
+    for (id it in hits) {
+        if ([(NSString *)[it valueForKey:keyPath] hasPrefix:first]) [front addObject:it]; else [rest addObject:it];
+    }
+    if ([front count] == 0) return hits;
+    [front addObjectsFromArray:rest];
+    return front;
+}
+
+// Runs the searches on its own thread so typing never waits for a scan of the whole library (the 2G stuttered when
+// the search ran on the main thread). Only the newest request counts: a search that has been overtaken by a newer one
+// stops early. It also builds the lower-case search keys (once, lazily, only ever on this thread). Results go back to
+// the main thread through +[TPSearchController searchFinished:].
+@interface TPSearchEngine : NSObject {
+    NSCondition *cond;
+    NSDictionary *req;           // newest request that has not started yet
+    unsigned latest;             // generation of the newest search; a running older one gives up
+    BOOL started;
+    NSArray *keyArtists;         // the artists array artistKeys belongs to
+    NSArray *artistKeys;         // lower-case names, parallel to it
+}
++ (TPSearchEngine *)shared;
+- (void)submit:(NSDictionary *)r;
+@end
+
+@implementation TPSearchEngine
+
++ (TPSearchEngine *)shared {
+    static TPSearchEngine *e = nil;
+    if (!e) {
+        e = [[TPSearchEngine alloc] init];
+        e->cond = [[NSCondition alloc] init];
+    }
+    return e;
+}
+
+// request: gen, tokens (empty = nothing to find), tracks, albums, artists; "warm" = only build the keys, no answer
+- (void)submit:(NSDictionary *)r {
+    [cond lock];
+    if ([r objectForKey:@"warm"] && req && ![req objectForKey:@"warm"]) { [cond unlock]; return; }     // never push out a real search
+    [req release];
+    req = [r retain];
+    if (![r objectForKey:@"warm"]) latest = [[r objectForKey:@"gen"] unsignedIntValue];
+    if (!started) {
+        started = YES;
+        [NSThread detachNewThreadSelector:@selector(run) toTarget:self withObject:nil];
+    }
+    [cond signal];
+    [cond unlock];
+}
+
+- (BOOL)stopFor:(NSDictionary *)r {
+    [cond lock];
+    BOOL stop = [r objectForKey:@"warm"] ? (req != nil) : (latest != [[r objectForKey:@"gen"] unsignedIntValue]);
+    [cond unlock];
+    return stop;
+}
+
+- (void)run {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [NSThread setThreadPriority:0.4];
+    for (;;) {
+        NSAutoreleasePool *p2 = [[NSAutoreleasePool alloc] init];
+        [cond lock];
+        while (!req) [cond wait];
+        NSDictionary *r = req;
+        req = nil;
+        [cond unlock];
+        [self process:r];
+        [r release];
+        [p2 drain];
+    }
+    [pool drain];
+}
+
+- (void)process:(NSDictionary *)r {
+    NSArray *tokens = [r objectForKey:@"tokens"];
+    NSArray *tracks = [r objectForKey:@"tracks"], *albums = [r objectForKey:@"albums"], *artists = [r objectForKey:@"artists"];
+    BOOL warm = ([r objectForKey:@"warm"] != nil);
+    if (!artistKeys || keyArtists != artists) {
+        NSMutableArray *keys = [NSMutableArray arrayWithCapacity:[artists count]];
+        for (TPArtist *a in artists) [keys addObject:[a.name lowercaseString]];
+        [artistKeys release]; artistKeys = [keys retain];
+        [keyArtists release]; keyArtists = [artists retain];
+    }
+    if (warm) {
+        int n = 0;
+        for (TPTrack *t in tracks) {
+            [t searchKey];
+            if (++n % 200 == 0 && [self stopFor:r]) return;
+        }
+        return;
+    }
+    if ([tokens count] == 0) return;
+    NSString *first = [tokens objectAtIndex:0];
+    int n = 0;
+
+    NSMutableArray *ar = [NSMutableArray array];
+    for (int i = 0; i < (int)[artists count] && i < (int)[artistKeys count]; i++)
+        if (TPKeyHasAll([artistKeys objectAtIndex:i], tokens)) [ar addObject:[artists objectAtIndex:i]];
+    NSMutableArray *al = [NSMutableArray array];
+    for (TPAlbum *a in albums) {
+        if (++n % 200 == 0 && [self stopFor:r]) return;
+        if (TPKeyHasAll(a.searchKey, tokens)) [al addObject:a];
+    }
+    NSMutableArray *so = [NSMutableArray array];
+    for (TPTrack *t in tracks) {
+        if (++n % 200 == 0 && [self stopFor:r]) return;
+        if (TPKeyHasAll([t searchKey], tokens)) [so addObject:t];
+    }
+    if ([self stopFor:r]) return;
+    NSDictionary *res = [NSDictionary dictionaryWithObjectsAndKeys:
+                         [r objectForKey:@"gen"], @"gen",
+                         [r objectForKey:@"text"], @"text",
+                         TPRankHits(ar, @"sortName", first), @"ar",
+                         TPRankHits(al, @"sortTitle", first), @"al",
+                         TPRankHits(so, @"sortTitle", first), @"so", nil];
+    [TPSearchController performSelectorOnMainThread:@selector(searchFinished:) withObject:res waitUntilDone:NO];
+}
+@end
+
+static TPSearchController *sActiveSearch = nil;        // the page on screen (main thread only): where results are delivered
+
+@implementation TPSearchController
+
+- (NSString *)screenTitle { return @"Search"; }
+
+- (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    if (sActiveSearch == self) sActiveSearch = nil;
+    [lastQuery release]; [artistHits release]; [albumHits release]; [songHits release];
+    [kinds release]; [headerCache release];
+    [super dealloc];
+}
+
+- (void)loadView {
+    [super loadView];
+    CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
+    headerCache = [[NSMutableDictionary alloc] init];
+    kinds = [[NSMutableArray alloc] init];
+    sActiveSearch = self;
+    const CGFloat cancelW = 78;
+    search = [[TPSearchField alloc] initWithWidth:w - cancelW];
+    search.frame = CGRectMake(0, 0, w - cancelW, kSearchBarH);
+    search.field.delegate = self;
+    search.field.placeholder = @"Artists, albums, songs";
+    search.field.returnKeyType = UIReturnKeySearch;
+    [self.view addSubview:search];
+    [search release];
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeCustom];
+    cancel.frame = CGRectMake(w - cancelW, 0, cancelW, kSearchBarH);
+    cancel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    cancel.titleLabel.font = [TPTheme font:17];
+    [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
+    [cancel setTitleColor:[TPTheme accent] forState:UIControlStateNormal];
+    [cancel setTitleColor:[[TPTheme accent] colorWithAlphaComponent:0.35f] forState:UIControlStateHighlighted];
+    [cancel addTarget:self action:@selector(cancelSearch) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:cancel];
+    table.frame = CGRectMake(0, kSearchBarH, w, h - kSearchBarH);
+    // the hint / "No Results" text stays above the keyboard
+    emptyView.frame = CGRectMake(0, kSearchBarH, w, MIN(h - kSearchBarH, 200));
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(queryChanged)
+                                                 name:UITextFieldTextDidChangeNotification object:search.field];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!focused) {                       // not again when coming back from an album or artist page
+        focused = YES;
+        // next run-loop turn: the page is drawn first, the keyboard (slow to build the first time on the 2G) follows
+        [search.field performSelector:@selector(becomeFirstResponder) withObject:nil afterDelay:0];
+        [self performSelector:@selector(warmSearch) withObject:nil afterDelay:0.3];     // build the search keys before the first letter
+    }
+}
+
+- (void)cancelSearch {
+    [search.field resignFirstResponder];
+    [self.navigationController popViewControllerAnimated:NO];
+}
+
+#pragma mark query
+
+- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
+- (BOOL)textFieldShouldClear:(UITextField *)tf {
+    [self performSelector:@selector(runSearch) withObject:nil afterDelay:0];      // the text is empty once this returns
+    return YES;
+}
+- (void)scrollViewWillBeginDragging:(UIScrollView *)sv { [search.field resignFirstResponder]; }
+
+// a short pause after the last key press: typing never waits for a search of the whole library
+- (void)queryChanged {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runSearch) object:nil];
+    [self performSelector:@selector(runSearch) withObject:nil afterDelay:0.12];
+}
+
+- (void)libraryChanged {
+    [lastQuery release]; lastQuery = nil;
+    [self runSearch];
+}
+
+- (NSMutableDictionary *)requestWithGen:(unsigned)gen tokens:(NSArray *)tokens {
+    TPLibrary *lib = [TPLibrary shared];
+    NSArray *none = [NSArray array];             // a nil value would end the list early (or raise)
+    return [NSMutableDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithUnsignedInt:gen], @"gen", tokens, @"tokens",
+            lib.tracks ? lib.tracks : none, @"tracks", lib.albums ? lib.albums : none, @"albums",
+            lib.artists ? lib.artists : none, @"artists", nil];
+}
+- (void)warmSearch {
+    NSMutableDictionary *r = [self requestWithGen:queryGen tokens:[NSArray array]];
+    [r setObject:[NSNumber numberWithBool:YES] forKey:@"warm"];
+    [[TPSearchEngine shared] submit:r];
+}
+
+- (void)runSearch {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runSearch) object:nil];
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *typed = search.field.text ? search.field.text : @"";       // UITextField.text is nil until something was typed (iOS 4)
+    NSString *q = [[typed lowercaseString] stringByTrimmingCharactersInSet:ws];
+    if (lastQuery && [q isEqualToString:lastQuery]) return;
+    [lastQuery release]; lastQuery = [q copy];
+    expanded = 0;
+    queryGen++;
+
+    NSMutableArray *tokens = [NSMutableArray array];
+    for (NSString *p in [q componentsSeparatedByCharactersInSet:ws]) if ([p length]) [tokens addObject:p];
+
+    NSMutableDictionary *r = [self requestWithGen:queryGen tokens:tokens];
+    [r setObject:[typed stringByTrimmingCharactersInSet:ws] forKey:@"text"];
+    [[TPSearchEngine shared] submit:r];            // also cancels a search for older text that is still running
+    if ([tokens count] == 0) [self showArtists:nil albums:nil songs:nil text:@""];     // nothing to wait for
+}
+
+// results of the engine (main thread); ignored when the text has changed since
++ (void)searchFinished:(NSDictionary *)r { [sActiveSearch applyResult:r]; }
+- (void)applyResult:(NSDictionary *)r {
+    if ([[r objectForKey:@"gen"] unsignedIntValue] != queryGen) return;
+    [self showArtists:[r objectForKey:@"ar"] albums:[r objectForKey:@"al"] songs:[r objectForKey:@"so"] text:[r objectForKey:@"text"]];
+}
+
+- (void)showArtists:(NSArray *)ar albums:(NSArray *)al songs:(NSArray *)so text:(NSString *)text {
+    [artistHits release]; artistHits = [ar retain];
+    [albumHits release]; albumHits = [al retain];
+    [songHits release]; songHits = [so retain];
+    [kinds removeAllObjects];
+    if ([ar count]) [kinds addObject:[NSNumber numberWithInt:TPKindArtist]];
+    if ([al count]) [kinds addObject:[NSNumber numberWithInt:TPKindAlbum]];
+    if ([so count]) [kinds addObject:[NSNumber numberWithInt:TPKindSong]];
+
+    [emptyView setProgress:-1];
+    if ([kinds count]) {
+        emptyView.hidden = YES;
+    } else {
+        if ([text length])
+            [emptyView setHeadline:@"No Results" body:[NSString stringWithFormat:@"Nothing matches “%@”.", text]];
+        else
+            [emptyView setHeadline:@"Search" body:@"Find artists, albums and songs\nin your library."];
+        emptyView.hidden = NO;
+    }
+    [table reloadData];
+    [table setContentOffset:CGPointZero animated:NO];
+}
+
+#pragma mark table
+
+- (NSArray *)hitsForKind:(int)k { return k == TPKindArtist ? artistHits : (k == TPKindAlbum ? albumHits : songHits); }
+- (int)kindOfSection:(NSInteger)s { return [[kinds objectAtIndex:s] intValue]; }
+// how many results of group k are listed (the rest sit behind its "Show all" row)
+- (int)visibleCount:(int)k {
+    int n = (int)[[self hitsForKind:k] count];
+    return (expanded & (1u << k)) ? n : MIN(n, kSearchLimit[k]);
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return (NSInteger)[kinds count]; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
+    int k = [self kindOfSection:s];
+    int vis = [self visibleCount:k];
+    return vis + (vis < (int)[[self hitsForKind:k] count] ? 1 : 0);
+}
+- (BOOL)isMoreRow:(NSIndexPath *)ip { return (int)ip.row >= [self visibleCount:[self kindOfSection:ip.section]]; }
+
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
+    if ([self isMoreRow:ip]) return 44;
+    int k = [self kindOfSection:ip.section];
+    return k == TPKindArtist ? 60 : (k == TPKindAlbum ? 64 : 56);
+}
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return 28; }
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s {
+    int k = [self kindOfSection:s];
+    return TPHeaderFor(headerCache, k == TPKindArtist ? @"Artists" : (k == TPKindAlbum ? @"Albums" : @"Songs"), tv.bounds.size.width);
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    int k = [self kindOfSection:ip.section];
+    NSArray *hits = [self hitsForKind:k];
+    if ([self isMoreRow:ip]) {
+        TPListCell *cell = TPDequeueListCell(tv, @"smore");
+        cell.rowView.titleColor = [TPTheme accent];
+        NSString *what = k == TPKindArtist ? @"artists" : (k == TPKindAlbum ? @"albums" : @"songs");
+        [cell.rowView configureTitle:[NSString stringWithFormat:@"Show all %d %@", (int)[hits count], what]
+                            subtitle:nil right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+        return cell;
+    }
+    if (k == TPKindArtist) {
+        TPListCell *cell = TPDequeueListCell(tv, @"sartist");
+        TPArtist *a = [hits objectAtIndex:ip.row];
+        int na = (int)[a.albums count];
+        NSString *sub = [NSString stringWithFormat:@"%d album%@, %d song%@", na, na == 1 ? @"" : @"s",
+                         a.trackCount, a.trackCount == 1 ? @"" : @"s"];
+        cell.rowView.titleColor = nil;
+        [cell.rowView configureTitle:a.name subtitle:sub right:nil left:nil
+                               album:[a.albums count] ? [a.albums objectAtIndex:0] : nil
+                             showArt:YES circle:YES artSize:44 playing:NO disclosure:YES];
+        cell.rowView.artistName = a.name;
+        return cell;
+    }
+    if (k == TPKindAlbum) {
+        TPListCell *cell = TPDequeueListCell(tv, @"salbum");
+        TPAlbum *al = [hits objectAtIndex:ip.row];
+        TPTrack *cur = [[TPPlayer shared] currentTrack];
+        int n = (int)[al.tracks count];
+        cell.rowView.titleColor = nil;
+        [cell.rowView configureTitle:al.title
+                            subtitle:[NSString stringWithFormat:@"%@ · %d song%@", al.artist, n, n == 1 ? @"" : @"s"]
+                               right:al.year > 0 ? [NSString stringWithFormat:@"%d", al.year] : nil
+                                left:nil album:al showArt:YES circle:NO artSize:52
+                             playing:(cur != nil && cur.albumRef == al) disclosure:YES];
+        return cell;
+    }
+    TPListCell *cell = TPDequeueListCell(tv, @"ssong");
+    TPTrack *t = [hits objectAtIndex:ip.row];
+    cell.rowView.titleColor = nil;
+    [cell.rowView configureTitle:t.title
+                        subtitle:[NSString stringWithFormat:@"%@ — %@", t.artist, t.album]
+                           right:(t.duration > 0 ? TPFormatTime(t.duration) : nil)
+                            left:nil album:t.albumRef showArt:YES circle:NO artSize:44
+                         playing:(t == [[TPPlayer shared] currentTrack]) disclosure:NO];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    int k = [self kindOfSection:ip.section];
+    if ([self isMoreRow:ip]) {
+        expanded |= (1u << k);
+        [tv reloadData];
+        return;
+    }
+    [search.field resignFirstResponder];
+    NSArray *hits = [self hitsForKind:k];
+    if (k == TPKindArtist) {
+        TPArtistDetailController *vc = [[TPArtistDetailController alloc] initWithArtist:[hits objectAtIndex:ip.row] backTitle:@"Search"];
+        [self.navigationController pushViewController:vc animated:YES];
+        [vc release];
+    } else if (k == TPKindAlbum) {
+        TPPushAlbum(self, [hits objectAtIndex:ip.row], @"Search");
+    } else {
+        [[TPPlayer shared] playTracks:hits startIndex:(int)ip.row];       // the songs found, from the one tapped
+    }
 }
 @end
 
@@ -1033,8 +1360,15 @@ static NSString *TPDecadeLabel(int year) {
     headerView.artist = album.artist;
     headerView.meta = [bits componentsJoinedByString:@" · "];
     [headerView setTarget:self playAction:@selector(playAll) shuffleAction:@selector(shuffleAll)];
+    [headerView setArtistAction:@selector(openArtist)];
     table.tableHeaderView = headerView;
     [headerView release];
+    // pulling the page down past its top would show the table's own background (wrong colour) between the bar and the header
+    topFill = [[UIView alloc] initWithFrame:CGRectMake(0, -1000, w, 1000)];
+    topFill.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    topFill.userInteractionEnabled = NO;
+    [table addSubview:topFill];
+    [topFill release];                       // owned by the table
     [self updateArt];
 }
 
@@ -1057,7 +1391,9 @@ static NSString *TPDecadeLabel(int year) {
     UIImage *real = img;                       // a real cover gives the page its colour glow, the placeholder does not
     if (!img) img = [TPTheme placeholderArtOfSize:190];
     [headerView setCover:img tintImage:real];
-    topBar.backgroundColor = headerView.topColor ? headerView.topColor : [TPTheme background];
+    UIColor *top = headerView.topColor ? headerView.topColor : [TPTheme background];
+    topBar.backgroundColor = top;
+    topFill.backgroundColor = top;
 }
 - (void)artLoaded:(NSNotification *)n {
     if ([[[n userInfo] objectForKey:@"key"] isEqualToString:album.key]) [self updateArt];
@@ -1067,6 +1403,16 @@ static NSString *TPDecadeLabel(int year) {
 }
 - (void)back { [self.navigationController popViewControllerAnimated:YES]; }
 - (void)playAll { [[TPPlayer shared] playTracks:album.tracks startIndex:0]; }
+// the artist name under the cover: open that artist's page (same lookup as the Now Playing page)
+- (void)openArtist {
+    TPArtist *found = nil;
+    for (TPArtist *a in [TPLibrary shared].artists)
+        if ([a.name caseInsensitiveCompare:album.artist] == NSOrderedSame) { found = a; break; }
+    if (!found) return;
+    TPArtistDetailController *vc = [[TPArtistDetailController alloc] initWithArtist:found backTitle:album.title];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
 - (void)shuffleAll { [[TPPlayer shared] playTracksShuffled:album.tracks]; }
 
 - (TPTrack *)trackAtIndexPath:(NSIndexPath *)ip {
@@ -1387,6 +1733,7 @@ static NSString *TPSizeString(unsigned long long b) {
     if (lib.scanning) [rows addObject:[self row:@"progress" title:@"" sub:nil right:nil]];
     [rows addObject:[self row:@"action" title:@"Rescan Library" sub:@"rescan" right:nil]];
     [rows addObject:[self row:@"section" title:@"Playback" sub:nil right:nil]];
+    [rows addObject:[self row:@"push" title:@"Equalizer" sub:@"eq" right:[TPEQStore summary]]];
     if ([TPPlayer serviceInstalled]) {
         // iPod touch 2G: no multitasking, so a launchd service keeps the music going after Home
         [rows addObject:[self row:@"action" title:@"Play in Background" sub:@"togglebg"
@@ -1402,6 +1749,8 @@ static NSString *TPSizeString(unsigned long long b) {
     [rows addObject:[self row:@"section" title:@"Appearance" sub:nil right:nil]];
     [rows addObject:[self row:@"push" title:@"Theme" sub:@"theme" right:[TPTheme themeNameAtIndex:[TPTheme currentThemeIndex]]]];
     [rows addObject:[self row:@"section" title:@"Music Folders" sub:nil right:nil]];
+    [rows addObject:[self row:@"action" title:@"Include iTunes Music" sub:@"toggleitunes"
+                        right:[TPLibrary iTunesMusicEnabled] ? @"On" : @"Off"]];
     for (NSString *root in [TPLibrary scanRoots])
         [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
     [rows addObject:[self row:@"section" title:@"Artist Pictures" sub:nil right:nil]];
@@ -1414,8 +1763,8 @@ static NSString *TPSizeString(unsigned long long b) {
     [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
                         right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
     [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.4.1"]];
-    [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, Opus, FLAC"]];
+    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.5.0"]];
+    [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, AAC, ALAC, Opus, FLAC"]];
 }
 
 - (void)libraryChanged {
@@ -1490,12 +1839,17 @@ static NSString *TPSizeString(unsigned long long b) {
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     NSDictionary *r = [rows objectAtIndex:ip.row];
     if ([[r objectForKey:@"type"] isEqualToString:@"push"]) {
-        TPThemeController *tc = [[TPThemeController alloc] initWithBackTitle:@"Settings"];
-        [self.navigationController pushViewController:tc animated:YES];
-        [tc release];
+        UIViewController *pc;
+        if ([[r objectForKey:@"sub"] isEqualToString:@"eq"]) pc = [[TPEqualizerController alloc] initWithBackTitle:@"Settings"];
+        else pc = [[TPThemeController alloc] initWithBackTitle:@"Settings"];
+        [self.navigationController pushViewController:pc animated:YES];
+        [pc release];
     } else if ([[r objectForKey:@"type"] isEqualToString:@"action"]) {
         NSString *a = [r objectForKey:@"sub"];
         if ([a isEqualToString:@"rescan"]) {
+            [[TPLibrary shared] rescan];
+        } else if ([a isEqualToString:@"toggleitunes"]) {
+            [TPLibrary setITunesMusicEnabled:![TPLibrary iTunesMusicEnabled]];
             [[TPLibrary shared] rescan];
         } else if ([a isEqualToString:@"togglebg"]) {
             [TPPlayer setBackgroundPlaybackEnabled:![TPPlayer backgroundPlaybackEnabled]];

@@ -29,7 +29,7 @@ static UILabel *TPLabel(CGRect f, UIFont *font, UIColor *color, UITextAlignment 
 static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.frame = f;
-    b.showsTouchWhenHighlighted = YES;
+    b.showsTouchWhenHighlighted = NO;       // pressed = dimmed picture (TPSetDimButtonImage), not the white glow
     [b addTarget:target action:sel forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -63,14 +63,13 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     CGFloat artY = topPad + (titleY - 10 - topPad - artSize) / 2;
 
     closeButton = TPIconButton(CGRectMake((W - 80) / 2, 4, 80, 38), @selector(close), self);
-    [closeButton setImage:[TPTheme icon:TPIconChevronDown size:28 color:[TPTheme ink75]]
-                 forState:UIControlStateNormal];
+    TPSetDimButtonImage(closeButton, [TPTheme icon:TPIconChevronDown size:28 color:[TPTheme ink75]]);
     closeButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
     [v addSubview:closeButton];
 
     queueButton = TPIconButton(CGRectMake(W - 64, 4, 56, 38), @selector(toggleQueue), self);
     queueButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [queueButton setImage:[TPTheme icon:TPIconQueue size:24 color:[TPTheme ink75]] forState:UIControlStateNormal];
+    TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:[TPTheme ink75]]);
     [v addSubview:queueButton];
 
     queueTable = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, topPad - 2, W, titleY - 8 - (topPad - 2)) style:UITableViewStylePlain];
@@ -132,15 +131,15 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [v addSubview:playButton];
     prevButton = TPIconButton(CGRectMake(W / 2 - 36 - 74, playCY - 26, 68, 52), @selector(prevTapped), self);
     if ([TPTheme glossOrbs])
-        [prevButton setImage:[TPTheme orbIcon:TPIconPrev diameter:50 iconSize:28 silver:YES] forState:UIControlStateNormal];
+        TPSetDimButtonImage(prevButton, [TPTheme orbIcon:TPIconPrev diameter:50 iconSize:28 silver:YES]);
     else
-        [prevButton setImage:[TPTheme icon:TPIconPrev size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
+        TPSetDimButtonImage(prevButton, [TPTheme icon:TPIconPrev size:34 color:[TPTheme ink]]);
     [v addSubview:prevButton];
     nextButton = TPIconButton(CGRectMake(W / 2 + 36 + 6, playCY - 26, 68, 52), @selector(nextTapped), self);
     if ([TPTheme glossOrbs])
-        [nextButton setImage:[TPTheme orbIcon:TPIconNext diameter:50 iconSize:28 silver:YES] forState:UIControlStateNormal];
+        TPSetDimButtonImage(nextButton, [TPTheme orbIcon:TPIconNext diameter:50 iconSize:28 silver:YES]);
     else
-        [nextButton setImage:[TPTheme icon:TPIconNext size:34 color:[TPTheme ink]] forState:UIControlStateNormal];
+        TPSetDimButtonImage(nextButton, [TPTheme icon:TPIconNext size:34 color:[TPTheme ink]]);
     [v addSubview:nextButton];
     shuffleButton = TPIconButton(CGRectMake(6, playCY - 22, 48, 44), @selector(shuffleTapped), self);
     [v addSubview:shuffleButton];
@@ -248,7 +247,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
         [queueTable setContentOffset:CGPointZero animated:NO];
     }
     UIColor *c = showingQueue ? [TPTheme accent] : [TPTheme ink75];
-    [queueButton setImage:[TPTheme icon:TPIconQueue size:24 color:c] forState:UIControlStateNormal];
+    TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:c]);
 }
 
 #pragma mark - queue table
@@ -301,14 +300,14 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     TPPlayer *p = [TPPlayer shared];
     TPIcon pi = [p isPlaying] ? TPIconPause : TPIconPlay;
     if ([TPTheme glossOrbs])
-        [playButton setImage:[TPTheme orbIcon:pi diameter:66 iconSize:36] forState:UIControlStateNormal];
+        TPSetDimButtonImage(playButton, [TPTheme orbIcon:pi diameter:66 iconSize:36]);
     else
-        [playButton setImage:[TPTheme icon:pi size:48 color:[TPTheme ink]] forState:UIControlStateNormal];
+        TPSetDimButtonImage(playButton, [TPTheme icon:pi size:48 color:[TPTheme ink]]);
     UIColor *on = [TPTheme accent];
     UIColor *off = [TPTheme ink55];
-    [shuffleButton setImage:[TPTheme icon:TPIconShuffle size:26 color:p.shuffle ? on : off] forState:UIControlStateNormal];
+    TPSetDimButtonImage(shuffleButton, [TPTheme icon:TPIconShuffle size:26 color:p.shuffle ? on : off]);
     TPIcon ri = (p.repeatMode == TPRepeatOne) ? TPIconRepeatOne : TPIconRepeat;
-    [repeatButton setImage:[TPTheme icon:ri size:26 color:(p.repeatMode == TPRepeatOff) ? off : on] forState:UIControlStateNormal];
+    TPSetDimButtonImage(repeatButton, [TPTheme icon:ri size:26 color:(p.repeatMode == TPRepeatOff) ? off : on]);
 }
 
 #pragma mark - actions

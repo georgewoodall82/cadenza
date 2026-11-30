@@ -1,0 +1,24 @@
+/* Minimal MP4 / M4A (ISO base media) metadata reader: duration, iTunes-style tags (moov/udta/meta/ilst) and the
+ * position of the cover picture. Plain C so it can be tested on the host. Decoding (AAC, ALAC) is left to the OS. */
+#ifndef TP_MP4_H
+#define TP_MP4_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct {
+    char *title, *artist, *albumArtist, *album;
+    int track, disc, year;
+    int hasPicture;
+    double duration;                /* seconds, 0 if unknown */
+    int64_t coverOff, coverLen;     /* where the picture bytes are in the file */
+} TPMp4Info;
+
+/* Returns 1 if the file is an MP4 with a moov box (tags may all be empty), 0 otherwise. Free with tp_mp4_free. */
+int tp_mp4_read(const char *path, TPMp4Info *out);
+void tp_mp4_free(TPMp4Info *t);
+
+/* The embedded cover (JPEG / PNG bytes) as a malloc'd buffer, or NULL. */
+uint8_t *tp_mp4_read_cover(const char *path, size_t *len);
+
+#endif

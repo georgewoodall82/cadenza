@@ -9,7 +9,7 @@ NSString *const TPLibraryScanProgressNotification = @"TPLibraryScanProgress";
 BOOL TPIsSupportedExtension(NSString *ext) {
     ext = [ext lowercaseString];
     return [ext isEqualToString:@"mp3"] || [ext isEqualToString:@"opus"] || [ext isEqualToString:@"ogg"] ||
-           [ext isEqualToString:@"flac"];
+           [ext isEqualToString:@"flac"] || [ext isEqualToString:@"m4a"] || [ext isEqualToString:@"m4b"];
 }
 
 static NSInteger TPCompareTracksByTitle(id a, id b, void *ctx) {
@@ -130,6 +130,18 @@ static NSDictionary *TPBuildIndexes(NSArray *input) {
     return dir;
 }
 
+// Music synced from iTunes (the files have random names, the tags inside are what counts). On by default.
+static NSString *const kTPITunesMusicDir = @"/var/mobile/Media/iTunes_Control/Music";
+
++ (BOOL)iTunesMusicEnabled {
+    NSNumber *n = [[NSUserDefaults standardUserDefaults] objectForKey:@"TPScanITunes"];
+    return n ? [n boolValue] : YES;
+}
+
++ (void)setITunesMusicEnabled:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"TPScanITunes"];
+}
+
 + (NSArray *)scanRoots {
     NSMutableArray *roots = [NSMutableArray array];
     NSArray *custom = [[NSUserDefaults standardUserDefaults] arrayForKey:@"TPScanRoots"];
@@ -138,6 +150,7 @@ static NSDictionary *TPBuildIndexes(NSArray *input) {
     } else {
         [roots addObject:@"/var/mobile/Media/Music"];
     }
+    if ([TPLibrary iTunesMusicEnabled]) [roots addObject:kTPITunesMusicDir];
     NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     if ([docs count] && ![roots containsObject:[docs objectAtIndex:0]]) [roots addObject:[docs objectAtIndex:0]];
     return roots;

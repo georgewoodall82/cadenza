@@ -111,9 +111,17 @@ UIEdgeInsets TPWindowSafeInsets(UIWindow *window);
 // ---------------------------------------------------------------------------
 @interface TPSearchField : UIView {
     UITextField *field;
+    UIView *capsule;             // the rounded background and the magnifier: dimmed while the bar is pressed
+    UIImageView *glass;
+    id target;
+    SEL action;
+    BOOL pressed;
 }
 @property (nonatomic, readonly) UITextField *field;
 - (id)initWithWidth:(CGFloat)w;
+// Button mode (the bars on the tab pages): the field cannot be edited, a tap calls target/action at once with no text-field
+// machinery in between, and the bar dims while it is touched.
+- (void)setTarget:(id)t action:(SEL)a;
 @end
 
 // ---------------------------------------------------------------------------
@@ -130,6 +138,12 @@ UIEdgeInsets TPWindowSafeInsets(UIWindow *window);
 @end
 // Turns the hold-back off on a scroll view and, for iOS 7+, on the scroll view UIKit hides inside a table.
 void TPMakeResponsive(UIScrollView *sv);
+
+// Pressed look shared by the buttons: the button dims (fades to ~40 %) while it is touched, like the Back button.
+// Icon buttons: sets the normal image and a dimmed copy for the pressed state.
+void TPSetDimButtonImage(UIButton *b, UIImage *img);
+// Text buttons: after the normal title colour is set, makes the pressed colour a faded copy of it.
+void TPDimTitleOnPress(UIButton *b);
 
 @interface TPProgressBar : UIView {
     UIView *fill;
@@ -217,6 +231,7 @@ void TPMakeResponsive(UIScrollView *sv);
 @interface TPShelfTile : UIControl {
     TPAlbum *album;
     CGFloat side;
+    BOOL drewCover;              // the last draw had the real cover (nothing to redo when the tile comes back on screen)
 }
 @property (nonatomic, retain) TPAlbum *album;
 + (CGFloat)heightForSide:(CGFloat)side;
@@ -288,8 +303,8 @@ void TPMakeResponsive(UIScrollView *sv);
     NSString *artist;
     NSString *meta;
     id target;
-    SEL playAction, shuffleAction;
-    int pressed;                 // 0 none, 1 Play, 2 Shuffle
+    SEL playAction, shuffleAction, artistAction;
+    int pressed;                 // 0 none, 1 Play, 2 Shuffle, 3 artist name
 }
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *artist;
@@ -297,6 +312,7 @@ void TPMakeResponsive(UIScrollView *sv);
 @property (nonatomic, readonly) UIColor *topColor;   // colour at the very top of the glow (black when there is none)
 - (id)initWithWidth:(CGFloat)w;
 - (void)setTarget:(id)t playAction:(SEL)play shuffleAction:(SEL)shuffle;
+- (void)setArtistAction:(SEL)a;      // tapping the artist name (same target as the buttons)
 - (void)setCover:(UIImage *)img;
 // tintImage: the real cover the glow colour is taken from (nil = placeholder cover: no glow, plain black).
 - (void)setCover:(UIImage *)img tintImage:(UIImage *)tintImage;

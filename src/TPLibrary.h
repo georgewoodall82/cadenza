@@ -27,6 +27,8 @@ BOOL TPIsSupportedExtension(NSString *ext);
 
 + (TPLibrary *)shared;
 + (NSArray *)scanRoots;
++ (BOOL)iTunesMusicEnabled;                 // also scan iTunes_Control/Music (default on)
++ (void)setITunesMusicEnabled:(BOOL)on;
 + (NSString *)supportDirectory;
 
 - (void)start;          // load cache, then rescan in the background

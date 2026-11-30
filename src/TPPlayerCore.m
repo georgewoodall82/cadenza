@@ -437,6 +437,15 @@ static void TPCoreRouteListener(void *ud, AudioSessionPropertyID inID, UInt32 in
     } else if ([cmd isEqualToString:@"insertNext"]) { [self insertNextPath:[c objectForKey:@"path"]];
     } else if ([cmd isEqualToString:@"setShuffle"]) { [self setShuffle:[[c objectForKey:@"value"] boolValue]];
     } else if ([cmd isEqualToString:@"setRepeat"]) { [self setRepeat:[[c objectForKey:@"value"] intValue]];
+    } else if ([cmd isEqualToString:@"setEQ"]) {
+        // {on: bool, bands: 5|10, gains: [dB...]} -> the global equalizer the engines read (tp_eq.c)
+        TPEQConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.enabled = [[c objectForKey:@"on"] boolValue];
+        cfg.bands = [[c objectForKey:@"bands"] intValue] == 10 ? 10 : 5;
+        NSArray *g = [c objectForKey:@"gains"];
+        for (int i = 0; i < cfg.bands && i < (int)[g count]; i++) cfg.gains[i] = [[g objectAtIndex:(NSUInteger)i] floatValue];
+        TPEQSetConfig(&cfg);
     } else if ([cmd isEqualToString:@"queue"]) { [r setObject:[self queuePaths] forKey:@"paths"];
     } else if ([cmd isEqualToString:@"upcoming"]) { [r setObject:[self upcomingPaths] forKey:@"paths"];
     } else if ([cmd isEqualToString:@"stop"]) {

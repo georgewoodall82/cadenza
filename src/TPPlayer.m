@@ -62,8 +62,61 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
         }
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryUpdated)
                                                      name:TPLibraryDidUpdateNotification object:nil];
+        [self applyEqualizer];
     }
     return self;
+}
+
+// The equalizer is global state of the engines (tp_eq.c): in the app's own process when it plays itself, in tempod when
+// the service does. Settings live in NSUserDefaults (TPEQOn / TPEQBands / TPEQGains), written by the equalizer page.
+- (void)applyEqualizer {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    int bands = (int)[ud integerForKey:@"TPEQBands"] == 10 ? 10 : 5;
+    [self applyEqualizerOn:[ud boolForKey:@"TPEQOn"] bands:bands gains:[ud arrayForKey:@"TPEQGains"]];
+}
+
+- (void)applyEqualizerOn:(BOOL)on bands:(int)bands gains:(NSArray *)g {
+    bands = (bands == 10) ? 10 : 5;
+    NSMutableArray *gains = [NSMutableArray arrayWithCapacity:(NSUInteger)bands];
+    for (int i = 0; i < bands; i++)
+        [gains addObject:(i < (int)[g count] && [[g objectAtIndex:(NSUInteger)i] isKindOfClass:[NSNumber class]])
+                         ? [g objectAtIndex:(NSUInteger)i] : [NSNumber numberWithFloat:0]];
+    if (local) {                                   // this process plays: the setting is just a lock and a counter
+        TPEQConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.enabled = on;
+        cfg.bands = bands;
+        for (int i = 0; i < bands; i++) cfg.gains[i] = [[gains objectAtIndex:(NSUInteger)i] floatValue];
+        TPEQSetConfig(&cfg);
+        return;
+    }
+    // The service answers on ITS main thread, which on a 2G is busy decoding: never wait for it here (that made dragging a
+    // slider lag by most of a second). A sender thread posts the newest command; commands that pile up meanwhile are dropped.
+    NSDictionary *cmd = [NSDictionary dictionaryWithObjectsAndKeys:@"setEQ", @"cmd", [NSNumber numberWithBool:on], @"on",
+                         [NSNumber numberWithInt:bands], @"bands", gains, @"gains", nil];
+    if (!eqLock) eqLock = [[NSLock alloc] init];
+    [eqLock lock];
+    [eqPending release];
+    eqPending = [cmd retain];
+    BOOL start = !eqSending;
+    eqSending = YES;
+    [eqLock unlock];
+    if (start) [NSThread detachNewThreadSelector:@selector(eqSendLoop) toTarget:self withObject:nil];
+}
+
+- (void)eqSendLoop {
+    for (;;) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        [eqLock lock];
+        NSDictionary *c = eqPending;                  // ownership moves to us
+        eqPending = nil;
+        if (!c) eqSending = NO;
+        [eqLock unlock];
+        if (!c) { [pool drain]; return; }
+        TPIPCRequest(c, 2.0);
+        [c release];
+        [pool drain];
+    }
 }
 
 - (NSArray *)queue { return queue; }
@@ -126,6 +179,7 @@ static TPTrack *TPTrackForPath(NSString *path) {
         [local setRepeat:(int)[[NSUserDefaults standardUserDefaults] integerForKey:@"TPRepeat"]];
     }
     [self applyState:[local state]];
+    [self applyEqualizer];                 // the global filter settings of this process
 }
 
 - (void)syncMirrorFromService {

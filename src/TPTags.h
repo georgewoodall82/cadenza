@@ -1,4 +1,4 @@
-// Format dispatch for tag reading: MP3 (ID3), Ogg Opus and FLAC (Vorbis comments).
+// Format dispatch for tag reading: MP3 (ID3), Ogg Opus and FLAC (Vorbis comments), M4A (MP4 atoms).
 #import <Foundation/Foundation.h>
 #import "TPID3.h"
 
@@ -10,3 +10,5 @@ NSData *TPReadArtworkForPath(NSString *path);
 BOOL TPPathIsOpus(NSString *path);
 // YES for .flac
 BOOL TPPathIsFlac(NSString *path);
+// YES for .m4a / .m4b (AAC, Apple Lossless)
+BOOL TPPathIsMp4(NSString *path);

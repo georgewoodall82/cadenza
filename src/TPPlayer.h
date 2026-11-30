@@ -21,6 +21,9 @@ extern NSString *const TPPlayerQueueChangedNotification;
     int failures;
     BOOL restoredOnce;
     NSTimer *poll;
+    NSLock *eqLock;               // guards eqPending / eqSending (the service is told about the equalizer off the main thread)
+    NSDictionary *eqPending;      // latest equalizer command not yet sent to the service
+    BOOL eqSending;
 }
 @property (nonatomic, readonly) NSArray *queue;
 @property (nonatomic, assign) BOOL shuffle;
@@ -53,6 +56,11 @@ extern NSString *const TPPlayerQueueChangedNotification;
 - (void)jumpToQueueIndex:(int)index;
 - (void)appendTrack:(TPTrack *)t;
 - (void)insertNext:(TPTrack *)t;
+
+// Reads the equalizer settings (TPEQ* in NSUserDefaults, written by TPEqualizerController) and hands them to the core / service.
+- (void)applyEqualizer;
+// Live values while a slider is dragged (not saved): never blocks, only the newest values are sent to the service.
+- (void)applyEqualizerOn:(BOOL)on bands:(int)bands gains:(NSArray *)gains;
 
 - (void)saveState;
 - (void)restoreStateFromLibrary;

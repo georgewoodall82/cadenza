@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <pthread.h>
+#include "tp_eq.h"
 
 typedef enum {
     TPRepeatOff = 0,
@@ -78,6 +79,7 @@ typedef enum {
 
     AudioQueueRef queue;
     AudioQueueBufferRef bufs[4];
+    TPEQFilter eq;                // equalizer, applied to what goes into the AudioQueue (only touched with `mu` held)
 
     id finishTarget, advanceTarget;
     SEL finishAction, advanceAction;
