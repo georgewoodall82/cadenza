@@ -2,6 +2,8 @@
 #import "TPLibrary.h"
 #import "TPArtwork.h"
 #import "TPArtistImages.h"
+#import "TPTopTracks.h"
+#import "TPDeezer.h"
 #import "TPPlayer.h"
 #import "TPTheme.h"
 #import "TPHistory.h"
@@ -1466,7 +1468,7 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSNotificationCenter defaultCenter] removeObserver:table];
-    [artist release]; [backTitle release];
+    [artist release]; [backTitle release]; [topTracks release]; [headerCache release];
     [super dealloc];
 }
 
@@ -1507,10 +1509,17 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:table selector:@selector(reloadData) name:TPArtworkDidLoadNotification object:nil];
     [nc addObserver:self selector:@selector(artistImageChanged:) name:TPArtistImageDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(topTracksLoaded:) name:TPTopTracksDidLoadNotification object:nil];
+    [nc addObserver:self selector:@selector(playerChanged) name:TPPlayerTrackChangedNotification object:nil];
+    [self refreshTopTracks];
     // on disk: shown at once (no blank placeholder first); otherwise looked up / downloaded in the background
     UIImage *pic = [[TPArtistImages shared] imageForArtistNow:artist.name];
     if (!pic) pic = [[TPArtistImages shared] imageForArtist:artist.name];
     [headerView setPicture:pic];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshTopTracks];     // the playing song may have changed, or another Deezer artist was chosen, while another page was on top
 }
 - (void)viewDidUnload {
     [[NSNotificationCenter defaultCenter] removeObserver:table];
@@ -1519,6 +1528,36 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [super viewDidUnload];
 }
 
+#pragma mark top songs
+
+// The artist's most popular songs that are in the library, ten of them: by Deezer's ranking (the next title on the list standing
+// in for one that is missing) when it is saved or arrives; until then, and offline or with downloads off, the most played
+// local tracks. Only the first three rows are shown until "Show All" is tapped.
+- (void)refreshTopTracks {
+    NSArray *titles = [[TPTopTracks shared] titlesForArtist:artist];
+    NSArray *m = [TPTopTracks matchTracksOfArtist:artist titles:titles limit:10];
+    BOOL local = NO;
+    if (![m count]) { m = [TPTopTracks mostPlayedTracksOfArtist:artist limit:10]; local = YES; }
+    if (![m count] && ![topTracks count]) return;
+    [topTracks release];
+    topTracks = [m count] ? [m retain] : nil;
+    topIsLocal = local;
+    topIsPlaceholder = local && [m count] && [[TPHistory shared] playsForPath:[(TPTrack *)[m objectAtIndex:0] path]] == 0;
+    [table reloadData];
+}
+- (void)topTracksLoaded:(NSNotification *)n {
+    NSString *name = [[n userInfo] objectForKey:@"name"];
+    if (name && [name caseInsensitiveCompare:artist.name] == NSOrderedSame) [self refreshTopTracks];
+}
+- (void)playerChanged {
+    if ([topTracks count] && self.view.window) [table reloadData];
+}
+- (BOOL)hasTop { return [topTracks count] > 0; }
+static const int kTopCollapsed = 3;
+- (int)topShown { return topExpanded ? (int)[topTracks count] : MIN((int)[topTracks count], kTopCollapsed); }
+- (BOOL)topHasMoreRow { return !topExpanded && (int)[topTracks count] > kTopCollapsed; }
+- (BOOL)isMoreRow:(NSIndexPath *)ip { return [self hasTop] && ip.section == 0 && [self topHasMoreRow] && ip.row == [self topShown]; }
+
 #pragma mark artist picture
 
 - (void)artistImageChanged:(NSNotification *)n {
@@ -1526,8 +1565,8 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     if (name && ![name isEqualToString:artist.name] && [name caseInsensitiveCompare:artist.name] != NSOrderedSame) return;
     NSString *result = [[n userInfo] objectForKey:@"result"];
     if (result && ![result isEqualToString:@"found"])
-        [self showStatus:[result isEqualToString:@"network"] ? @"Couldn't reach TheAudioDB"
-                                                              : @"TheAudioDB has no picture for this artist"
+        [self showStatus:[result isEqualToString:@"network"] ? @"Couldn't reach Deezer"
+                                                              : @"Deezer has no picture for this artist"
              autoRestore:YES];
     else [self restoreSubtitle];
     [headerView setPicture:[[TPArtistImages shared] imageForArtist:artist.name]];
@@ -1557,9 +1596,9 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     UIWindow *w = [self hostWindow];
     if (!w || [w viewWithTag:7731]) return;
     BOOL has = [[TPArtistImages shared] hasPictureForArtist:artist.name];
-    NSArray *titles = has ? [NSArray arrayWithObjects:@"Choose from Photos", @"Download from TheAudioDB", @"Remove Picture", nil]
-                          : [NSArray arrayWithObjects:@"Choose from Photos", @"Download from TheAudioDB", nil];
-    TPChoiceSheet *sheet = [[TPChoiceSheet alloc] initWithTitle:artist.name buttons:titles destructiveIndex:has ? 2 : -1];
+    NSArray *titles = has ? [NSArray arrayWithObjects:@"Choose from Photos", @"Download from Deezer", @"Choose Deezer Artist…", @"Remove Picture", nil]
+                          : [NSArray arrayWithObjects:@"Choose from Photos", @"Download from Deezer", @"Choose Deezer Artist…", nil];
+    TPChoiceSheet *sheet = [[TPChoiceSheet alloc] initWithTitle:artist.name buttons:titles destructiveIndex:has ? 3 : -1];
     sheet.tag = 7731;
     sheet.delegate = self;
     [sheet showInView:w];
@@ -1574,6 +1613,12 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
         return;
     }
     if (i == 2) {
+        TPDeezerArtistController *vc = [[TPDeezerArtistController alloc] initWithArtistName:artist.name backTitle:artist.name];
+        [self.navigationController pushViewController:vc animated:YES];
+        [vc release];
+        return;
+    }
+    if (i == 3) {
         [[TPArtistImages shared] removePictureForArtist:artist.name];
         return;
     }
@@ -1612,9 +1657,39 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [[TPPlayer shared] playTracksShuffled:all];
 }
 
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (NSInteger)[artist.albums count]; }
-- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 72; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return [self hasTop] ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
+    if ([self hasTop] && s == 0) return (NSInteger)([self topShown] + ([self topHasMoreRow] ? 1 : 0));
+    return (NSInteger)[artist.albums count];
+}
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
+    if ([self hasTop] && ip.section == 0) return [self isMoreRow:ip] ? 44 : 56;
+    return 72;
+}
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return [self hasTop] ? 28 : 0; }
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s {
+    if (![self hasTop]) return nil;
+    if (!headerCache) headerCache = [[NSMutableDictionary alloc] init];
+    return TPHeaderFor(headerCache, s == 0 ? (topIsPlaceholder ? @"Songs" : (topIsLocal ? @"Most Played" : @"Top Songs")) : @"Albums", tv.bounds.size.width);
+}
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    if ([self isMoreRow:ip]) {
+        TPListCell *cell = TPDequeueListCell(tv, @"atopmore");
+        cell.rowView.titleColor = [TPTheme accent];
+        [cell.rowView configureTitle:[NSString stringWithFormat:@"Show All %d Songs", (int)[topTracks count]]
+                            subtitle:nil right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+        return cell;
+    }
+    if ([self hasTop] && ip.section == 0) {
+        TPListCell *cell = TPDequeueListCell(tv, @"atop");
+        TPTrack *t = [topTracks objectAtIndex:ip.row];
+        cell.rowView.titleColor = nil;
+        [cell.rowView configureTitle:t.title subtitle:t.album
+                               right:(t.duration > 0 ? TPFormatTime(t.duration) : nil)
+                                left:nil album:t.albumRef showArt:YES circle:NO artSize:44
+                             playing:(t == [[TPPlayer shared] currentTrack]) disclosure:NO];
+        return cell;
+    }
     TPListCell *cell = TPDequeueListCell(tv, @"aalbum");
     TPAlbum *a = [artist.albums objectAtIndex:ip.row];
     int n = (int)[a.tracks count];
@@ -1626,7 +1701,129 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     return cell;
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if ([self isMoreRow:ip]) {
+        topExpanded = YES;
+        [tv reloadData];
+        return;
+    }
+    if ([self hasTop] && ip.section == 0) {
+        [[TPPlayer shared] playTracks:topTracks startIndex:(int)ip.row];
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        return;
+    }
     TPPushAlbum(self, [artist.albums objectAtIndex:ip.row], artist.name);
+}
+@end
+
+#pragma mark - Deezer artist picker
+
+static NSString *TPFansString(long long n) {
+    if (n >= 1000000) return [NSString stringWithFormat:@"%.1fM fans", n / 1000000.0];
+    if (n >= 1000) return [NSString stringWithFormat:@"%.1fK fans", n / 1000.0];
+    return [NSString stringWithFormat:@"%lld fan%@", n, n == 1 ? @"" : @"s"];
+}
+
+@implementation TPDeezerArtistController
+
+- (id)initWithArtistName:(NSString *)name backTitle:(NSString *)bt {
+    if ((self = [super init])) {
+        artistName = [name copy];
+        backTitle = [bt copy];
+        message = [@"Searching Deezer…" retain];
+    }
+    return self;
+}
+- (void)dealloc {
+    [artistName release]; [backTitle release]; [results release]; [message release];
+    [super dealloc];
+}
+
+- (void)loadView {
+    CGRect f = [[UIScreen mainScreen] applicationFrame];
+    UIView *v = [[UIView alloc] initWithFrame:f];
+    v.backgroundColor = [TPTheme background];
+    self.view = v;
+    [v release];
+    CGFloat w = f.size.width;
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:w backTitle:backTitle];
+    bar.titleLabel.text = @"Deezer Artist";
+    bar.titleLabel.hidden = NO;
+    [bar.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:bar];
+    [bar release];
+
+    table = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
+    table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    table.backgroundColor = [TPTheme background];
+    table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    table.indicatorStyle = [TPTheme indicatorStyle];
+    table.dataSource = self;
+    table.delegate = self;
+    [v addSubview:table];
+    [table release];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [self performSelectorInBackground:@selector(search) withObject:nil];
+}
+
+// background thread: the artist in use (cached lookup, honours an earlier pick), then the search results
+- (void)search {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    int st = 0;
+    NSDictionary *cur = TPDeezerFindArtist(artistName, &st);
+    NSArray *r = TPDeezerSearchArtists(artistName, &st);
+    NSMutableDictionary *res = [NSMutableDictionary dictionary];
+    if (r) {
+        NSMutableArray *list = [NSMutableArray arrayWithArray:r];
+        BOOL have = NO;
+        for (NSDictionary *c in list) if (cur && [[c objectForKey:@"id"] isEqual:[cur objectForKey:@"id"]]) have = YES;
+        if (cur && !have) [list insertObject:cur atIndex:0];      // a pick that the name search does not list
+        [res setObject:list forKey:@"results"];
+    }
+    if (cur) [res setObject:[cur objectForKey:@"id"] forKey:@"current"];
+    [self performSelectorOnMainThread:@selector(loaded:) withObject:res waitUntilDone:NO];
+    [pool drain];
+}
+- (void)loaded:(NSDictionary *)res {
+    NSArray *r = [res objectForKey:@"results"];
+    currentID = [[res objectForKey:@"current"] longLongValue];
+    [message release];
+    message = [(r ? @"Deezer has no artist with this name" : @"Couldn't reach Deezer") retain];
+    [results release];
+    results = [r count] ? [r retain] : nil;
+    [table reloadData];
+}
+
+- (void)back { [self.navigationController popViewControllerAnimated:YES]; }
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return results ? (NSInteger)[results count] : 1; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 56; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TPListCell *cell = TPDequeueListCell(tv, @"dzartist");
+    cell.rowView.titleColor = nil;
+    if (!results) {
+        [cell.rowView configureTitle:message subtitle:nil right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+        cell.rowView.checked = NO;
+        return cell;
+    }
+    NSDictionary *c = [results objectAtIndex:ip.row];
+    [cell.rowView configureTitle:[c objectForKey:@"name"] subtitle:TPFansString([[c objectForKey:@"fans"] longLongValue])
+                           right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+    cell.rowView.checked = ([[c objectForKey:@"id"] longLongValue] == currentID);
+    return cell;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:NO];
+    if (!results) return;
+    long long aid = [[[results objectAtIndex:ip.row] objectForKey:@"id"] longLongValue];
+    if (aid != currentID) {
+        TPDeezerSetPickedID(artistName, aid);                       // remembered for this name from now on
+        [[TPTopTracks shared] forgetArtist:artistName];             // the artist page asks for the new ranking when it appears
+        [[TPArtistImages shared] redownloadPictureForArtist:artistName];
+    }
+    [self back];
 }
 @end
 
@@ -1753,11 +1950,11 @@ static NSString *TPSizeString(unsigned long long b) {
                         right:[TPLibrary iTunesMusicEnabled] ? @"On" : @"Off"]];
     for (NSString *root in [TPLibrary scanRoots])
         [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
-    [rows addObject:[self row:@"section" title:@"Artist Pictures" sub:nil right:nil]];
-    [rows addObject:[self row:@"action" title:@"Download Artist Pictures" sub:@"toggleartists"
+    [rows addObject:[self row:@"section" title:@"Artist Info" sub:nil right:nil]];
+    [rows addObject:[self row:@"action" title:@"Download Artist Info" sub:@"toggleartists"
                         right:[TPArtistImages downloadsEnabled] ? @"On" : @"Off"]];
-    [rows addObject:[self row:@"info" title:@"Source" sub:nil right:@"TheAudioDB.com"]];
-    [rows addObject:[self row:@"action" title:@"Clear Downloaded Pictures" sub:@"clearartists"
+    [rows addObject:[self row:@"info" title:@"Source" sub:nil right:@"Deezer.com"]];
+    [rows addObject:[self row:@"action" title:@"Clear Downloaded Artist Info" sub:@"clearartists"
                         right:TPSizeString([[TPArtistImages shared] downloadedSize])]];
     [rows addObject:[self row:@"section" title:@"Storage" sub:nil right:nil]];
     [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
@@ -1862,6 +2059,7 @@ static NSString *TPSizeString(unsigned long long b) {
             [TPArtistImages setDownloadsEnabled:![TPArtistImages downloadsEnabled]];
         } else if ([a isEqualToString:@"clearartists"]) {
             [[TPArtistImages shared] clearDownloaded];
+            [[TPTopTracks shared] clearCache];
         } else if ([a isEqualToString:@"clearart"]) {
             [[TPArtworkStore shared] clearDiskCache];
             [[NSNotificationCenter defaultCenter] postNotificationName:TPArtworkDidLoadNotification object:nil

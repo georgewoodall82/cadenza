@@ -77,7 +77,7 @@
 - (id)initWithAlbum:(TPAlbum *)a backTitle:(NSString *)bt;
 @end
 
-// Artist page: picture (TheAudioDB or the user's own, tap to change) over a coloured blur, then the albums.
+// Artist page: picture (Deezer or the user's own, tap to change) over a coloured blur, then the albums.
 @interface TPArtistDetailController : UIViewController <UITableViewDataSource, UITableViewDelegate,
                                                          TPChoiceSheetDelegate, UIImagePickerControllerDelegate,
                                                          UINavigationControllerDelegate> {
@@ -85,8 +85,26 @@
     NSString *backTitle;
     UITableView *table;
     TPArtistHeaderView *headerView;   // owned by the table
+    NSArray *topTracks;               // library tracks of this artist, Deezer's most popular first, else the most played (nil = no section)
+    BOOL topIsLocal;                  // topTracks is the local most-played list (no Deezer ranking yet / offline / downloads off)
+    BOOL topIsPlaceholder;            // nothing played yet: the artist's songs A-Z stand in (headed "Songs")
+    BOOL topExpanded;                 // "Show All" tapped: all ten rows instead of three
+    NSMutableDictionary *headerCache;
 }
 - (id)initWithArtist:(TPArtist *)a backTitle:(NSString *)bt;
+@end
+
+// Artist page -> picture -> "Choose Deezer Artist": Deezer's search results for the artist's name, the one in use ticked. Picking one
+// is remembered for that name (TPDeezerSetPickedID) and used for the picture and the top songs from then on.
+@interface TPDeezerArtistController : UIViewController <UITableViewDataSource, UITableViewDelegate> {
+    NSString *artistName;
+    NSString *backTitle;
+    UITableView *table;
+    NSArray *results;               // nil while searching (or when Deezer could not be reached)
+    NSString *message;              // what the single row says when there are no results
+    long long currentID;            // the Deezer artist in use
+}
+- (id)initWithArtistName:(NSString *)name backTitle:(NSString *)bt;
 @end
 
 // Settings -> Theme: one row per built-in theme (the list is TPThemeData.h), the current one ticked.

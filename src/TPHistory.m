@@ -1,10 +1,19 @@
 #import "TPHistory.h"
+#import <UIKit/UIKit.h>
 #import "TPPlayer.h"
 #import "TPModels.h"
 
 static NSString *const kCountsKey = @"TPPlayCounts";
 static NSString *const kRecentKey = @"TPRecentAlbums";
 static const int kMaxRecent = 30;
+
+static NSString *TPTrackPlaysPath(void) {
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
+    NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
+    NSString *d = [base stringByAppendingPathComponent:@"Tempo"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:NULL];
+    return [d stringByAppendingPathComponent:@"trackplays.plist"];
+}
 
 @implementation TPHistory
 
@@ -21,6 +30,8 @@ static const int kMaxRecent = 30;
         NSArray *r = [ud arrayForKey:kRecentKey];
         counts = c ? [c mutableCopy] : [[NSMutableDictionary alloc] init];
         recent = r ? [r mutableCopy] : [[NSMutableArray alloc] init];
+        NSDictionary *tp = [NSDictionary dictionaryWithContentsOfFile:TPTrackPlaysPath()];
+        trackPlays = tp ? [tp mutableCopy] : [[NSMutableDictionary alloc] init];
     }
     return self;
 }
@@ -32,19 +43,36 @@ static const int kMaxRecent = 30;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(playerChanged) name:TPPlayerTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(playerChanged) name:TPPlayerStateChangedNotification object:nil];
+    // the 2G quits on Home: do not wait for the delayed write
+    [nc addObserver:self selector:@selector(saveNow) name:UIApplicationWillResignActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(saveNow) name:UIApplicationWillTerminateNotification object:nil];
 }
 
 - (NSDictionary *)counts { return counts; }
 - (NSArray *)recentKeys { return recent; }
+- (int)playsForPath:(NSString *)path { return path ? [[trackPlays objectForKey:path] intValue] : 0; }
+
+// writes are coalesced: a burst of track changes (skipping through a queue) is one file write
+- (void)saveTrackPlays {
+    [trackPlays writeToFile:TPTrackPlaysPath() atomically:YES];
+}
+- (void)saveNow {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveTrackPlays) object:nil];
+    [self saveTrackPlays];
+}
 
 // A track counts as played when it is actually playing (restoring the queue at launch does not count).
 - (void)playerChanged {
     TPPlayer *p = [TPPlayer shared];
     TPTrack *t = [p currentTrack];
-    if (!t || ![p isPlaying] || [t.albumKey length] == 0) return;
+    if (!t || ![p isPlaying] || [t.path length] == 0) return;
     if ([t.path isEqualToString:lastPath]) return;
     [lastPath release];
     lastPath = [t.path copy];
+    [trackPlays setObject:[NSNumber numberWithInt:[[trackPlays objectForKey:t.path] intValue] + 1] forKey:t.path];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveTrackPlays) object:nil];
+    [self performSelector:@selector(saveTrackPlays) withObject:nil afterDelay:5.0];
+    if ([t.albumKey length] == 0) return;
     NSString *key = t.albumKey;
     [counts setObject:[NSNumber numberWithInt:[[counts objectForKey:key] intValue] + 1] forKey:key];
     [recent removeObject:key];

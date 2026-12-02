@@ -1,11 +1,20 @@
 #import <UIKit/UIKit.h>
 
 extern NSString *const TPArtistImageDidChangeNotification;   // userInfo: name (the artist name as asked for)
+// Small helpers shared with TPTopTracks (worker threads only for the HTTP one).
+NSString *TPMD5Hex(NSString *s);
+NSString *TPFoldQuotes(NSString *s);                  // typographic apostrophes -> '
+NSString *TPLooseNameKey(NSString *name);              // lower-case name without apostrophes: a dictionary key for "the same artist"
+NSString *TPJSONField(NSString *seg, NSString *key);   // value of a JSON string field ("key":"..."), escapes decoded, or nil
+BOOL TPNamesMatch(NSString *a, NSString *b);           // artist names compare ignoring case, accents, apostrophes
+NSData *TPHTTPGet(NSString *urlStr, int *status);      // synchronous GET; *status 0 = the request itself failed
+
 extern NSString *const TPArtistListImageDidLoadNotification; // userInfo: name; a list picture (see listImageForArtist:) is ready
 
 // Artist pictures for the artist page. Two sources end up in the same place on disk
 // (Caches/Tempo/artists/<md5 of the lower-case name>.jpg, a 320 px square JPEG, never bigger than needed):
-//   1. TheAudioDB (theaudiodb.com), downloaded in the background when the setting is on (default),
+//   1. Deezer (api.deezer.com, the picture of the artist search result: 250 px, or 500 px on retina screens), downloaded in the
+//      background when the setting is on (default),
 //   2. a picture the user chose from the photo library (kept when the downloaded ones are cleared).
 // Everything slow (network, decode, scaling, JPEG) runs on one worker thread; the UI gets a notification.
 @interface TPArtistImages : NSObject {
@@ -45,7 +54,7 @@ extern NSString *const TPArtistListImageDidLoadNotification; // userInfo: name; 
 
 // The user's own pick. Scaled and stored on the worker thread; the notification fires when it is ready.
 - (void)setUserImage:(UIImage *)image forArtist:(NSString *)name;
-// Explicit "download from TheAudioDB": ignores the auto-download setting, a removed picture and an earlier miss, and replaces
+// Explicit "download from Deezer": ignores the auto-download setting, a removed picture and an earlier miss, and replaces
 // whatever is there (the user's own picture included) if something is found. Always posts the notification, with
 // userInfo "result" = "found" / "nothing" / "network" (so the UI can say what happened).
 - (void)redownloadPictureForArtist:(NSString *)name;

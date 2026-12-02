@@ -1,5 +1,6 @@
 #import "TPArtistImages.h"
 #import "TPArtwork.h"
+#import "TPDeezer.h"
 #import "TPTheme.h"
 #import <ImageIO/ImageIO.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -7,24 +8,23 @@
 NSString *const TPArtistImageDidChangeNotification = @"TPArtistImageDidChange";
 NSString *const TPArtistListImageDidLoadNotification = @"TPArtistListImageDidLoad";
 
-// Pictures are shown at most ~160 pt wide (320 px on a retina iPod); 320 px squares look sharp there and are ~25 KB.
-// "TheAudioDB had nothing" marker. Renamed from ".none" so the misses recorded before curly quotes were handled
-// (Guns N' Roses) are not trusted any more; old ".none" files are deleted at start.
-static NSString *const kNoneExt = @"nf2";
-static const int kPicPx = 320;
+// The artist page shows the picture 150 pt wide, so the stored square is 150 px * screen scale (150 / 300 / 450): that is also
+// the biggest Deezer picture needed, 250 px (picture_medium) on a non-retina iPod touch, 500 px (picture_big) on retina screens,
+// which keeps the download small on the slow devices.
+// "Deezer had nothing" marker. Renamed from ".nf2" (the misses of the previous source): old markers are deleted at start.
+static NSString *const kNoneExt = @"nf3";
+static int gPicPx = 300;
 static const int kListPx = 128;      // the small copy list rows read (44 pt = 88 px on a retina iPod)
-// TheAudioDB's public test key (the free tier, rate limited to 30 requests a minute).
-static NSString *const kSearchURL = @"https://www.theaudiodb.com/api/v1/json/123/search.php?s=";
 static NSString *const kDownloadsKey = @"TPArtistDownloads";
-static const NSTimeInterval kNoneMaxAge = 30.0 * 86400.0;   // re-ask for an artist TheAudioDB did not know after a month
+static const NSTimeInterval kNoneMaxAge = 30.0 * 86400.0;   // re-ask for an artist Deezer had no picture for after a month
 static const NSTimeInterval kRetryAfter = 600.0;            // after a network failure
-static const NSTimeInterval kMinGap = 2.5;                  // between API calls
+static const NSTimeInterval kMinGap = 0.5;                  // between API calls (Deezer allows 50 per 5 s)
 
 #pragma mark - helpers
 
 static NSString *TPKey(NSString *name) { return [name lowercaseString]; }
 
-static NSString *TPMD5Hex(NSString *s) {
+NSString *TPMD5Hex(NSString *s) {
     const char *c = [s UTF8String];
     unsigned char d[CC_MD5_DIGEST_LENGTH];
     CC_MD5(c, (CC_LONG)strlen(c), d);
@@ -34,7 +34,7 @@ static NSString *TPMD5Hex(NSString *s) {
 }
 
 // Value of a JSON string field ("key":"...") inside `seg`, escapes decoded. nil when absent or null.
-static NSString *TPJSONField(NSString *seg, NSString *key) {
+NSString *TPJSONField(NSString *seg, NSString *key) {
     NSRange r = [seg rangeOfString:[NSString stringWithFormat:@"\"%@\":\"", key]];
     if (r.location == NSNotFound) return nil;
     NSUInteger i = NSMaxRange(r), n = [seg length], o = 0;
@@ -67,8 +67,8 @@ static NSString *TPJSONField(NSString *seg, NSString *key) {
     return [out length] ? out : nil;
 }
 
-// Typographic quotes / apostrophes -> the plain ' that TheAudioDB uses (tags often carry U+2019: Guns N' Roses).
-static NSString *TPFoldQuotes(NSString *s) {
+// Typographic quotes / apostrophes -> the plain ' that Deezer uses (tags often carry U+2019: Guns N' Roses).
+NSString *TPFoldQuotes(NSString *s) {
     NSString *quotes = @"\u2018\u2019\u201B\u02BC\u2032\u00B4`";
     NSMutableString *m = nil;
     for (NSUInteger i = 0; i < [s length]; i++) {
@@ -85,37 +85,27 @@ static NSString *TPLooseName(NSString *s) {
     return [TPFoldQuotes(s) stringByReplacingOccurrencesOfString:@"'" withString:@""];
 }
 
-static BOOL TPNamesMatch(NSString *a, NSString *b) {
+NSString *TPLooseNameKey(NSString *name) { return [TPLooseName(name) lowercaseString]; }
+
+BOOL TPNamesMatch(NSString *a, NSString *b) {
     if (![a length] || ![b length]) return NO;
     return [TPLooseName(a) compare:TPLooseName(b)
                            options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch]
            == NSOrderedSame;
 }
 
-static BOOL TPTrustedImageURL(NSString *u) {
+// A picture URL from the Deezer API: on Deezer's CDN, and not the placeholder it hands out for artists without a picture
+// (https://cdn-images.dzcdn.net/images/artist//250x250-...: the image hash is empty).
+static BOOL TPUsablePictureURL(NSString *u) {
     if (![u hasPrefix:@"https://"] && ![u hasPrefix:@"http://"]) return NO;
+    if ([u rangeOfString:@"/artist//"].location != NSNotFound) return NO;
     NSString *host = [[[NSURL URLWithString:u] host] lowercaseString];
-    return host && ([host isEqualToString:@"theaudiodb.com"] || [host hasSuffix:@".theaudiodb.com"]);
-}
-
-// The picture URL of the search result that is `name` (or goes by it): portrait thumb, else wide thumb, else fanart.
-static NSString *TPPickImageURL(NSString *body, NSString *name) {
-    NSArray *segs = [body componentsSeparatedByString:@"{\"idArtist\":"];
-    for (NSUInteger i = 1; i < [segs count]; i++) {
-        NSString *seg = [segs objectAtIndex:i];
-        if (!TPNamesMatch(TPJSONField(seg, @"strArtist"), name) && !TPNamesMatch(TPJSONField(seg, @"strArtistAlternate"), name))
-            continue;
-        NSArray *keys = [NSArray arrayWithObjects:@"strArtistThumb", @"strArtistWideThumb", @"strArtistFanart", nil];
-        for (NSString *k in keys) {
-            NSString *u = TPJSONField(seg, k);
-            if (u && TPTrustedImageURL(u)) return u;
-        }
-    }
-    return nil;
+    return host && ([host isEqualToString:@"dzcdn.net"] || [host hasSuffix:@".dzcdn.net"] ||
+                    [host isEqualToString:@"deezer.com"] || [host hasSuffix:@".deezer.com"]);
 }
 
 // Synchronous GET (worker thread only). *status is 0 when the request itself failed (offline, TLS, timeout).
-static NSData *TPHTTPGet(NSString *urlStr, int *status) {
+NSData *TPHTTPGet(NSString *urlStr, int *status) {
     *status = 0;
     NSURL *url = [NSURL URLWithString:urlStr];
     if (!url) return nil;
@@ -161,7 +151,7 @@ static UIImage *TPLoadSquare(NSString *path, int px) {
 static CGImageRef TPCreateSquareFromData(NSData *data) {
     CGImageSourceRef src = CGImageSourceCreateWithData((CFDataRef)data, NULL);
     if (!src) return NULL;
-    CGImageRef cg = TPCreateThumbFromSource(src, kPicPx);
+    CGImageRef cg = TPCreateThumbFromSource(src, gPicPx);
     CFRelease(src);
     return cg;
 }
@@ -194,6 +184,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
         listStack = [[NSMutableArray alloc] init];
         scale = [[UIScreen mainScreen] scale];
         if (scale < 1.0f) scale = 1.0f;
+        gPicPx = (int)ceilf(150.0f * scale);
         stack = [[NSMutableArray alloc] init];
         pending = [[NSMutableSet alloc] init];
         settled = [[NSMutableSet alloc] init];
@@ -205,7 +196,8 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
         NSFileManager *fm = [NSFileManager defaultManager];
         [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
         for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:NULL])
-            if ([[n pathExtension] isEqualToString:@"none"]) [fm removeItemAtPath:[dir stringByAppendingPathComponent:n] error:NULL];
+            if ([[n pathExtension] isEqualToString:@"none"] || [[n pathExtension] isEqualToString:@"nf2"])
+                [fm removeItemAtPath:[dir stringByAppendingPathComponent:n] error:NULL];
     }
     return self;
 }
@@ -220,7 +212,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
 }
 
 // Marker files next to the picture: .user (chosen by the user, never auto-replaced or cleared),
-// .hide (removed by the user: do not download again), .none (TheAudioDB had nothing; asked again after a month).
+// .hide (removed by the user: do not download again), .none (Deezer had nothing; asked again after a month).
 - (BOOL)exists:(NSString *)p { return [[NSFileManager defaultManager] fileExistsAtPath:p]; }
 - (void)touch:(NSString *)p { [@"" writeToFile:p atomically:NO encoding:NSUTF8StringEncoding error:NULL]; }
 - (void)drop:(NSString *)p { [[NSFileManager defaultManager] removeItemAtPath:p error:NULL]; }
@@ -313,7 +305,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
     UIImage *img = [cache objectForKey:lk];
     if (img) return img;
     if (![self hasDiskPictureForArtist:name]) return nil;
-    img = TPLoadSquare([self pathFor:lk ext:@"jpg"], kPicPx);
+    img = TPLoadSquare([self pathFor:lk ext:@"jpg"], gPicPx);
     if (img) [cache setObject:img forKey:lk];
     return img;
 }
@@ -465,7 +457,7 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
         NSDate *tt = [[fm attributesOfItemAtPath:thm error:NULL] objectForKey:NSFileModificationDate];
         if (tj && tt && [tt compare:tj] != NSOrderedAscending) sq = TPLoadSquare(thm, kListPx);
         if (!sq) {
-            UIImage *full = TPLoadSquare(jpg, kPicPx);
+            UIImage *full = TPLoadSquare(jpg, gPicPx);
             if (full && full.CGImage) {
                 CGImageRef small = TPCreateSquareImage(full.CGImage, kListPx);
                 if (small) { TPWriteJPEG(small, thm); CGImageRelease(small); }
@@ -503,10 +495,10 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
     if (picked) {
         CGSize sz = picked.size;
         if (sz.width < 1 || sz.height < 1) { [self finish:name result:TPLookupSkipped]; return; }
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(kPicPx, kPicPx), YES, 1.0f);
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(gPicPx, gPicPx), YES, 1.0f);
         CGContextSetInterpolationQuality(UIGraphicsGetCurrentContext(), kCGInterpolationHigh);
-        CGFloat s = (CGFloat)kPicPx / (sz.width < sz.height ? sz.width : sz.height);
-        [picked drawInRect:CGRectMake((kPicPx - sz.width * s) / 2, (kPicPx - sz.height * s) / 2, sz.width * s, sz.height * s)];
+        CGFloat s = (CGFloat)gPicPx / (sz.width < sz.height ? sz.width : sz.height);
+        [picked drawInRect:CGRectMake((gPicPx - sz.width * s) / 2, (gPicPx - sz.height * s) / 2, sz.width * s, sz.height * s)];
         UIImage *sq = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();
         if (!sq || !sq.CGImage || !TPWriteJPEG(sq.CGImage, jpg)) { [self finish:name result:TPLookupSkipped]; return; }
@@ -520,7 +512,7 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
 
     // 2. already on disk (downloaded earlier, or the user's)
     if ([self exists:jpg]) {
-        UIImage *img = TPLoadSquare(jpg, kPicPx);
+        UIImage *img = TPLoadSquare(jpg, gPicPx);
         if (img) {
             [cache setObject:img forKey:lk];
             [self finish:name result:TPLookupFound];
@@ -536,11 +528,11 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
         if (m && -[m timeIntervalSinceNow] < kNoneMaxAge) { [self finish:name result:TPLookupNothing]; return; }
     }
 
-    // 4. ask TheAudioDB
+    // 4. ask Deezer
     [self finish:name result:[self download:name] forced:NO];
 }
 
-// Asks TheAudioDB for `name`'s picture and stores it (at most one search per kMinGap). Worker thread.
+// Asks Deezer for `name`'s picture and stores it (at most one search per kMinGap). Worker thread.
 - (TPLookupResult)download:(NSString *)name {
     NSString *lk = TPKey(name);
     NSString *jpg = [self pathFor:lk ext:@"jpg"];
@@ -549,33 +541,32 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
     if (wait > 0) [NSThread sleepForTimeInterval:wait];
     lastNet = [NSDate timeIntervalSinceReferenceDate];
 
-    CFStringRef esc = CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)TPFoldQuotes(name), NULL,
-                                                              CFSTR("!*'();:@&=+$,/?#[]%"), kCFStringEncodingUTF8);
-    NSString *query = [NSString stringWithFormat:@"%@%@", kSearchURL, (NSString *)esc];
-    if (esc) CFRelease(esc);
     int status = 0;
-    NSData *json = TPHTTPGet(query, &status);
-    if (!json) return TPLookupNetworkFailed;
-    NSString *body = [[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease];
-    NSString *imgURL = body ? TPPickImageURL(body, name) : nil;
-    if (!imgURL) {
+    NSDictionary *info = TPDeezerFindArtist(name, &status);      // shared with the top songs: one search per artist
+    if (!info) {
+        if (status == 0) return TPLookupNetworkFailed;
         [self touch:noneMark];
         return TPLookupNothing;
     }
 
-    // 5. the picture: the ~360 px rendition is plenty, fall back to the original if the service has no such size
+    // the picture: the smallest rendition that is sharp at the display size (250 px on a non-retina screen, 500 px on retina),
+    // the other one if that one is missing
+    BOOL big = scale > 1.0f;
+    NSArray *keys = [NSArray arrayWithObjects:big ? @"picture_big" : @"picture_medium", big ? @"picture_medium" : @"picture_big", nil];
     CGImageRef cg = NULL;
-    BOOL reached = NO;
-    NSArray *urls = [NSArray arrayWithObjects:[imgURL stringByAppendingString:@"/medium"], imgURL, nil];
-    for (NSString *u in urls) {
-        NSData *d = TPHTTPGet(u, &status);
+    BOOL reached = NO, tried = NO;
+    for (NSString *k in keys) {
+        NSString *u = [info objectForKey:k];
+        if (!TPUsablePictureURL(u)) continue;
+        tried = YES;
+        NSData *d = TPDeezerGetURL(u, &status);
         if (status != 0) reached = YES;
         if (!d) continue;
         cg = TPCreateSquareFromData(d);
         if (cg) break;
     }
     if (!cg) {
-        if (!reached) return TPLookupNetworkFailed;
+        if (tried && !reached) return TPLookupNetworkFailed;
         [self touch:noneMark];
         return TPLookupNothing;
     }
