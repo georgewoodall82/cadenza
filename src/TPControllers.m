@@ -12,6 +12,14 @@
 
 #pragma mark - helpers
 
+// Settings that more than one screen reads (NSUserDefaults)
+static NSString *const kArtistAlbumsGridKey = @"TPArtistAlbumsGrid";       // artist page Albums tab: list (default) or grid
+static NSString *const kArtistShuffleTopKey = @"TPArtistShuffleTop";       // artist Shuffle: favour the top songs (default) or all songs equally
+static BOOL TPBoolSetting(NSString *key, BOOL def) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    return [ud objectForKey:key] ? [ud boolForKey:key] : def;
+}
+
 static void TPBucket(NSArray *items, NSString *keyPath, NSArray **outLetters, NSArray **outSections) {
     NSMutableDictionary *buckets = [NSMutableDictionary dictionary];
     for (id it in items) {
@@ -1457,18 +1465,33 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
 
 @implementation TPArtistDetailController
 
+enum { kHomeHeadTop = 0, kHomeSong, kHomeMore, kHomeHeadAlbums, kHomeShelf };
+static const int kHomeTopRows = 3;                 // songs shown on Home before "See All"
+static NSString *const kSongSortKey = @"TPArtistSongSort";
+static const CGFloat kShelfCover = 120.0f;
+static const int kShelfMax = 12;                   // tiles on the Home shelf (like the Albums page shelves); the Albums tab has them all
+static const int kPrefetchMax = 24;                // albums whose covers are loaded ahead when the page opens
+
 - (id)initWithArtist:(TPArtist *)a backTitle:(NSString *)bt {
     if ((self = [super init])) {
         artist = [a retain];
         backTitle = [bt copy];
+        albumsGrid = TPBoolSetting(kArtistAlbumsGridKey, NO);
+        songSort = (int)[[NSUserDefaults standardUserDefaults] integerForKey:kSongSortKey];
+        if (songSort < 0 || songSort > 2) songSort = 0;
+        NSMutableArray *all = [NSMutableArray array];
+        for (TPAlbum *al in artist.albums) [all addObjectsFromArray:al.tracks];
+        allTracks = [all retain];
     }
     return self;
 }
 - (void)dealloc {
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    if (scrollPaused) [[TPArtworkStore shared] setBackgroundPaused:NO];        // never leave the store's lane held
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSNotificationCenter defaultCenter] removeObserver:table];
-    [artist release]; [backTitle release]; [topTracks release]; [headerCache release];
+    [artist release]; [backTitle release]; [allTracks release]; [deezerTitles release]; [topTracks release];
+    [songList release]; [homeRows release]; [tabBar release]; [sortBar release]; [shelf release];
     [super dealloc];
 }
 
@@ -1495,19 +1518,26 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [table release];
 
     headerView = [[TPArtistHeaderView alloc] initWithName:artist.name width:w];
-    int na = (int)[artist.albums count];
-    headerView.subtitleLabel.text = [NSString stringWithFormat:@"%d album%@, %d song%@", na, na == 1 ? @"" : @"s",
-                                     artist.trackCount, artist.trackCount == 1 ? @"" : @"s"];
+    [self restoreSubtitle];
     [headerView.shuffleButton addTarget:self action:@selector(shuffleAll) forControlEvents:UIControlEventTouchUpInside];
     [headerView.photoButton addTarget:self action:@selector(photoTapped) forControlEvents:UIControlEventTouchUpInside];
     table.tableHeaderView = headerView;
     [headerView release];
+
+    tabBar = [[TPSegmentBar alloc] initWithFrame:CGRectMake(0, 0, w, 42)
+                                          titles:[NSArray arrayWithObjects:@"Home", @"Songs", @"Albums", nil]];
+    [tabBar addTarget:self action:@selector(tabChanged:) forControlEvents:UIControlEventValueChanged];
+    sortBar = [[TPSegmentBar alloc] initWithFrame:CGRectMake(0, 0, w, 42)
+                                           titles:[NSArray arrayWithObjects:@"Popular", @"Most Played", @"A–Z", nil]];
+    sortBar.selectedIndex = songSort;
+    [sortBar addTarget:self action:@selector(sortChanged:) forControlEvents:UIControlEventValueChanged];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-    [nc addObserver:table selector:@selector(reloadData) name:TPArtworkDidLoadNotification object:nil];
+    // No table reload when a cover arrives: every row, tile and grid row redraws itself for its own album (their own observers).
+    // A reload per loaded cover - dozens on the first visit, with the caches cold - is what made the first scroll stutter.
     [nc addObserver:self selector:@selector(artistImageChanged:) name:TPArtistImageDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(topTracksLoaded:) name:TPTopTracksDidLoadNotification object:nil];
     [nc addObserver:self selector:@selector(playerChanged) name:TPPlayerTrackChangedNotification object:nil];
@@ -1519,7 +1549,40 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self refreshTopTracks];     // the playing song may have changed, or another Deezer artist was chosen, while another page was on top
+    if (didAppearOnce) [self refreshTopTracks];     // plays changed, or another Deezer artist was chosen, while another page was on top
+    didAppearOnce = YES;
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // After the push animation: have the covers of the artist's albums loaded before anything scrolls to them
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(prefetchCovers) object:nil];
+    [self performSelector:@selector(prefetchCovers) withObject:nil afterDelay:0.3];
+}
+
+// Gets everything the page will draw built before anything scrolls to it, in the artwork store's background lane (served only when nothing
+// on screen is waiting): each cover is decoded once (disk cache, or out of the audio file the first time), then the finished bitmaps are
+// rendered from it: the Home shelf's cards, the 44 pt covers of the song rows, and, with the grid view on, the Albums grid's cards. Without
+// this each of them was built the moment it came into view, which is what made scrolling (and switching tabs) hitch on an artist with
+// many albums. The lane serves the newest request first, so the least urgent kind is queued first and each kind back to front.
+- (void)prefetchCovers {
+    TPArtworkStore *store = [TPArtworkStore shared];
+    int n = MIN((int)[artist.albums count], kPrefetchMax);
+    if (albumsGrid) {
+        CGFloat tw = [TPAlbumGridRowView tileWidthForWidth:table.bounds.size.width centered:YES];
+        for (int i = n - 1; i >= 0; i--) {
+            TPAlbum *al = [artist.albums objectAtIndex:i];
+            [store cardForAlbum:al side:tw caption:TPAlbumYearCaption(al) background:YES];
+        }
+    }
+    for (int i = n - 1; i >= 0; i--) [store smallForAlbum:[artist.albums objectAtIndex:i] size:44 circle:NO background:YES];
+    for (int i = MIN(n, kShelfMax) - 1; i >= 0; i--) {
+        TPAlbum *al = [artist.albums objectAtIndex:i];
+        [store cardForAlbum:al side:kShelfCover caption:TPAlbumYearCaption(al) background:YES];
+    }
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self resumeBackgroundWork];
 }
 - (void)viewDidUnload {
     [[NSNotificationCenter defaultCenter] removeObserver:table];
@@ -1528,21 +1591,47 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [super viewDidUnload];
 }
 
-#pragma mark top songs
+#pragma mark scrolling
 
-// The artist's most popular songs that are in the library, ten of them: by Deezer's ranking (the next title on the list standing
-// in for one that is missing) when it is saved or arrives; until then, and offline or with downloads off, the most played
-// local tracks. Only the first three rows are shown until "Show All" is tapped.
+// Opening the page and scrolling at once is when a 2G drops frames: its one core is shared between the scroll and the artwork worker.
+// So the worker's look-ahead work (the prefetch above) is held while a finger is on the page or it is still gliding, and goes on a
+// moment after it comes to rest. Covers that are on screen are still loaded.
+- (void)scrollViewWillBeginDragging:(UIScrollView *)sv {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(resumeBackgroundWork) object:nil];
+    if (!scrollPaused) {
+        scrollPaused = YES;
+        [[TPArtworkStore shared] setBackgroundPaused:YES];
+    }
+}
+- (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)decelerate {
+    if (!decelerate) [self performSelector:@selector(resumeBackgroundWork) withObject:nil afterDelay:0.5];
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)sv {
+    [self performSelector:@selector(resumeBackgroundWork) withObject:nil afterDelay:0.5];
+}
+- (void)resumeBackgroundWork {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(resumeBackgroundWork) object:nil];
+    if (!scrollPaused) return;
+    scrollPaused = NO;
+    [[TPArtworkStore shared] setBackgroundPaused:NO];
+}
+
+#pragma mark data
+
+// Deezer's ranking (saved, or fetched in the background: -topTracksLoaded:), the ten tracks for Home, and a fresh Songs order.
 - (void)refreshTopTracks {
     NSArray *titles = [[TPTopTracks shared] titlesForArtist:artist];
+    [deezerTitles release];
+    deezerTitles = [titles retain];
     NSArray *m = [TPTopTracks matchTracksOfArtist:artist titles:titles limit:10];
     BOOL local = NO;
     if (![m count]) { m = [TPTopTracks mostPlayedTracksOfArtist:artist limit:10]; local = YES; }
-    if (![m count] && ![topTracks count]) return;
     [topTracks release];
     topTracks = [m count] ? [m retain] : nil;
     topIsLocal = local;
     topIsPlaceholder = local && [m count] && [[TPHistory shared] playsForPath:[(TPTrack *)[m objectAtIndex:0] path]] == 0;
+    [songList release]; songList = nil;
+    [self rebuildHomeRows];
     [table reloadData];
 }
 - (void)topTracksLoaded:(NSNotification *)n {
@@ -1550,13 +1639,105 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     if (name && [name caseInsensitiveCompare:artist.name] == NSOrderedSame) [self refreshTopTracks];
 }
 - (void)playerChanged {
-    if ([topTracks count] && self.view.window) [table reloadData];
+    if (self.view.window) [table reloadData];            // the playing row; the Songs order itself is not redone mid-listen
 }
-- (BOOL)hasTop { return [topTracks count] > 0; }
-static const int kTopCollapsed = 3;
-- (int)topShown { return topExpanded ? (int)[topTracks count] : MIN((int)[topTracks count], kTopCollapsed); }
-- (BOOL)topHasMoreRow { return !topExpanded && (int)[topTracks count] > kTopCollapsed; }
-- (BOOL)isMoreRow:(NSIndexPath *)ip { return [self hasTop] && ip.section == 0 && [self topHasMoreRow] && ip.row == [self topShown]; }
+
+- (NSString *)topHeading { return topIsPlaceholder ? @"Songs" : (topIsLocal ? @"Most Played" : @"Top Songs"); }
+
+- (void)rebuildHomeRows {
+    NSMutableArray *r = [NSMutableArray array];
+    int n = (int)[topTracks count];
+    if (n) {
+        [r addObject:[NSNumber numberWithInt:kHomeHeadTop * 1000]];
+        for (int i = 0; i < MIN(n, kHomeTopRows); i++) [r addObject:[NSNumber numberWithInt:kHomeSong * 1000 + i]];
+        if ((int)[allTracks count] > kHomeTopRows) [r addObject:[NSNumber numberWithInt:kHomeMore * 1000]];
+    }
+    [r addObject:[NSNumber numberWithInt:kHomeHeadAlbums * 1000]];
+    [r addObject:[NSNumber numberWithInt:kHomeShelf * 1000]];
+    [homeRows release];
+    homeRows = [r retain];
+}
+
+// The Songs page: every track of the artist, in the chosen order. Popular = Deezer's ranking first, then the rest most played first;
+// Most Played = by play count (never-played ones A-Z); A-Z.
+- (NSArray *)songs {
+    if (songList) return songList;
+    NSArray *list;
+    if (songSort == 2) {
+        list = [TPTopTracks sortedByTitle:allTracks];
+    } else {
+        NSArray *byPlays = [TPTopTracks sortedByPlays:allTracks];
+        if (songSort == 1) {
+            list = byPlays;
+        } else {
+            NSArray *ranked = [TPTopTracks rankedTracksOfArtist:artist titles:deezerTitles limit:100];
+            if ([ranked count]) {
+                NSMutableArray *m = [NSMutableArray arrayWithArray:ranked];
+                NSSet *seen = [NSSet setWithArray:ranked];
+                for (TPTrack *t in byPlays) if (![seen containsObject:t]) [m addObject:t];
+                list = m;
+            } else {
+                list = byPlays;                           // no ranking yet (offline, downloading): most played stands in
+            }
+        }
+    }
+    songList = [list retain];
+    return songList;
+}
+
+#pragma mark pages
+
+- (void)tabChanged:(TPSegmentBar *)bar { [self showPage:bar.selectedIndex]; }
+- (void)showPage:(int)p {
+    page = p;
+    tabBar.selectedIndex = p;
+    // a new page starts under the tab bar, not wherever the old one was scrolled to
+    CGFloat top = headerView.frame.size.height;
+    if (table.contentOffset.y > top) [table setContentOffset:CGPointMake(0, top) animated:NO];
+    [table reloadData];
+}
+- (void)sortChanged:(TPSegmentBar *)bar {
+    songSort = bar.selectedIndex;
+    [[NSUserDefaults standardUserDefaults] setInteger:songSort forKey:kSongSortKey];
+    [songList release]; songList = nil;
+    [table reloadData];
+}
+// Home "See All": the Songs page, ordered like the list the user just saw
+- (void)seeAllSongs {
+    songSort = topIsPlaceholder ? 2 : (topIsLocal ? 1 : 0);
+    sortBar.selectedIndex = songSort;
+    [songList release]; songList = nil;
+    page = 1;
+    tabBar.selectedIndex = 1;
+    [table reloadData];
+    [table setContentOffset:CGPointMake(0, headerView.frame.size.height) animated:NO];
+}
+
+- (UIScrollView *)albumShelf {
+    if (shelf) return shelf;
+    CGFloat w = table.bounds.size.width;
+    shelf = [[TPTouchScrollView alloc] initWithFrame:CGRectMake(0, 0, w, [TPShelfTile heightForSide:kShelfCover])];
+    shelf.backgroundColor = [TPTheme background];
+    shelf.opaque = YES;
+    shelf.showsHorizontalScrollIndicator = NO;
+    shelf.showsVerticalScrollIndicator = NO;
+    shelf.directionalLockEnabled = YES;
+    shelf.alwaysBounceHorizontal = YES;
+    shelf.delaysContentTouches = NO;
+    int n = MIN((int)[artist.albums count], kShelfMax);
+    for (int i = 0; i < n; i++) {
+        TPShelfTile *t = [[TPShelfTile alloc] initWithAlbum:[artist.albums objectAtIndex:i] x:16 + i * (kShelfCover + 12) side:kShelfCover];
+        t.caption = TPAlbumYearCaption([artist.albums objectAtIndex:i]);        // the year, not the artist again
+        t.prerendered = YES;                                                    // one bitmap per tile, nothing drawn on the main thread
+        [t addTarget:self action:@selector(shelfTileTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [shelf addSubview:t];
+        [t release];
+    }
+    shelf.contentSize = CGSizeMake(16 + n * (kShelfCover + 12) + 4, shelf.frame.size.height);
+    return shelf;
+}
+- (void)shelfTileTapped:(TPShelfTile *)tile { TPPushAlbum(self, tile.album, artist.name); }
+- (void)albumGridDidSelectAlbum:(TPAlbum *)a { TPPushAlbum(self, a, artist.name); }
 
 #pragma mark artist picture
 
@@ -1651,67 +1832,166 @@ static const int kTopCollapsed = 3;
 }
 
 - (void)back { [self.navigationController popViewControllerAnimated:YES]; }
+// Shuffle: up to 100 of the artist's songs, most popular first (Deezer's ranking and most played), shuffled with a lean towards the
+// top (TPTopTracks smartShuffleOfArtist). The queue is already in that order, so it plays straight through.
 - (void)shuffleAll {
-    NSMutableArray *all = [NSMutableArray array];
-    for (TPAlbum *a in artist.albums) [all addObjectsFromArray:a.tracks];
-    [[TPPlayer shared] playTracksShuffled:all];
+    if (!TPBoolSetting(kArtistShuffleTopKey, YES)) {                  // Settings -> Playback -> Artist Shuffle: All Songs
+        [[TPPlayer shared] playTracksShuffled:allTracks];
+        return;
+    }
+    NSArray *q = [TPTopTracks smartShuffleOfArtist:artist titles:deezerTitles limit:100];
+    if ([q count]) [[TPPlayer shared] playTracks:q startIndex:0];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return [self hasTop] ? 2 : 1; }
+#pragma mark table
+
+- (NSInteger)homeKindAt:(NSInteger)row { return [[homeRows objectAtIndex:row] intValue] / 1000; }
+- (int)homeIndexAt:(NSInteger)row { return [[homeRows objectAtIndex:row] intValue] % 1000; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
-    if ([self hasTop] && s == 0) return (NSInteger)([self topShown] + ([self topHasMoreRow] ? 1 : 0));
-    return (NSInteger)[artist.albums count];
+    if (page == 0) return (NSInteger)[homeRows count];
+    if (page == 1) return 1 + (NSInteger)[[self songs] count];                   // the sort bar, then the songs
+    return albumsGrid ? ((NSInteger)[artist.albums count] + 1) / 2               // two albums a row
+                      : (NSInteger)[artist.albums count];
 }
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return 42; }
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s { return tabBar; }
 - (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
-    if ([self hasTop] && ip.section == 0) return [self isMoreRow:ip] ? 44 : 56;
-    return 72;
-}
-- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return [self hasTop] ? 28 : 0; }
-- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s {
-    if (![self hasTop]) return nil;
-    if (!headerCache) headerCache = [[NSMutableDictionary alloc] init];
-    return TPHeaderFor(headerCache, s == 0 ? (topIsPlaceholder ? @"Songs" : (topIsLocal ? @"Most Played" : @"Top Songs")) : @"Albums", tv.bounds.size.width);
-}
-- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
-    if ([self isMoreRow:ip]) {
-        TPListCell *cell = TPDequeueListCell(tv, @"atopmore");
-        cell.rowView.titleColor = [TPTheme accent];
-        [cell.rowView configureTitle:[NSString stringWithFormat:@"Show All %d Songs", (int)[topTracks count]]
-                            subtitle:nil right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
-        return cell;
+    if (page == 0) {
+        switch ([self homeKindAt:ip.row]) {
+            case kHomeHeadTop: case kHomeHeadAlbums: return 46;
+            case kHomeSong: return 56;
+            case kHomeMore: return 48;
+            default: return [TPShelfTile heightForSide:kShelfCover] + 16;
+        }
     }
-    if ([self hasTop] && ip.section == 0) {
-        TPListCell *cell = TPDequeueListCell(tv, @"atop");
-        TPTrack *t = [topTracks objectAtIndex:ip.row];
-        cell.rowView.titleColor = nil;
-        [cell.rowView configureTitle:t.title subtitle:t.album
-                               right:(t.duration > 0 ? TPFormatTime(t.duration) : nil)
-                                left:nil album:t.albumRef showArt:YES circle:NO artSize:44
-                             playing:(t == [[TPPlayer shared] currentTrack]) disclosure:NO];
-        return cell;
+    if (page == 1) return ip.row == 0 ? 48 : 56;
+    return albumsGrid ? [TPAlbumGridRowView rowHeightForWidth:tv.bounds.size.width centered:YES] : 72;
+}
+
+// "Top Songs", "Albums": a big bold title over the content it heads
+- (UITableViewCell *)headingCell:(UITableView *)tv text:(NSString *)text {
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"ahead"];
+    UILabel *l;
+    if (!cell) {
+        cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ahead"] autorelease];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.backgroundColor = [TPTheme background];
+        l = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, tv.bounds.size.width - 32, 28)];
+        l.tag = 41;
+        l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        l.font = [TPTheme boldFont:21];
+        l.textColor = [TPTheme textPrimary];
+        l.backgroundColor = [UIColor clearColor];
+        [cell.contentView addSubview:l];
+        [l release];
     }
-    TPListCell *cell = TPDequeueListCell(tv, @"aalbum");
-    TPAlbum *a = [artist.albums objectAtIndex:ip.row];
-    int n = (int)[a.tracks count];
-    NSString *sub = a.year ? [NSString stringWithFormat:@"%d · %d song%@", a.year, n, n == 1 ? @"" : @"s"]
-                           : [NSString stringWithFormat:@"%d song%@", n, n == 1 ? @"" : @"s"];
-    cell.rowView.titleColor = nil;
-    [cell.rowView configureTitle:a.title subtitle:sub right:nil left:nil album:a
-                         showArt:YES circle:NO artSize:56 playing:NO disclosure:YES];
+    l = (UILabel *)[cell.contentView viewWithTag:41];
+    l.text = text;
     return cell;
 }
+
+- (void)configureSongCell:(TPListCell *)cell track:(TPTrack *)t showPlays:(BOOL)plays {
+    int n = plays ? [[TPHistory shared] playsForPath:t.path] : 0;
+    cell.rowView.titleColor = nil;
+    [cell.rowView configureTitle:t.title subtitle:t.album
+                           right:n > 0 ? [NSString stringWithFormat:@"%d play%@", n, n == 1 ? @"" : @"s"]
+                                       : (t.duration > 0 ? TPFormatTime(t.duration) : nil)
+                            left:nil album:t.albumRef showArt:YES circle:NO artSize:44
+                         playing:(t == [[TPPlayer shared] currentTrack]) disclosure:NO];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    if (page == 0) {
+        int idx = [self homeIndexAt:ip.row];
+        switch ([self homeKindAt:ip.row]) {
+            case kHomeHeadTop: return [self headingCell:tv text:[self topHeading]];
+            case kHomeHeadAlbums: return [self headingCell:tv text:@"Albums"];
+            case kHomeSong: {
+                TPListCell *cell = TPDequeueListCell(tv, @"atop");
+                [self configureSongCell:cell track:[topTracks objectAtIndex:idx] showPlays:topIsLocal && !topIsPlaceholder];
+                return cell;
+            }
+            case kHomeMore: {
+                TPListCell *cell = TPDequeueListCell(tv, @"atopmore");
+                cell.rowView.titleColor = [TPTheme accent];
+                [cell.rowView configureTitle:[NSString stringWithFormat:@"See All %d Songs", (int)[allTracks count]]
+                                    subtitle:nil right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:YES];
+                return cell;
+            }
+            default: {
+                // own cell id: the shelf view stays parented to one cell
+                UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"ashelf"];
+                if (!cell) {
+                    cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ashelf"] autorelease];
+                    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                    cell.backgroundColor = [TPTheme background];
+                }
+                UIScrollView *sh = [self albumShelf];
+                if (sh.superview != cell.contentView) {
+                    sh.frame = CGRectMake(0, 0, tv.bounds.size.width, sh.frame.size.height);
+                    [cell.contentView addSubview:sh];
+                }
+                return cell;
+            }
+        }
+    }
+    if (page == 1) {
+        if (ip.row == 0) {
+            UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"asort"];
+            if (!cell) {
+                cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"asort"] autorelease];
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                cell.backgroundColor = [TPTheme background];
+            }
+            if (sortBar.superview != cell.contentView) {
+                sortBar.frame = CGRectMake(0, 3, tv.bounds.size.width, 42);
+                [cell.contentView addSubview:sortBar];
+            }
+            return cell;
+        }
+        TPListCell *cell = TPDequeueListCell(tv, @"asong");
+        [self configureSongCell:cell track:[[self songs] objectAtIndex:ip.row - 1] showPlays:songSort == 1];
+        return cell;
+    }
+    if (!albumsGrid) {
+        TPListCell *cell = TPDequeueListCell(tv, @"aalbum");
+        TPAlbum *a = [artist.albums objectAtIndex:ip.row];
+        int n = (int)[a.tracks count];
+        NSString *sub = a.year ? [NSString stringWithFormat:@"%d · %d song%@", a.year, n, n == 1 ? @"" : @"s"]
+                               : [NSString stringWithFormat:@"%d song%@", n, n == 1 ? @"" : @"s"];
+        cell.rowView.titleColor = nil;
+        [cell.rowView configureTitle:a.title subtitle:sub right:nil left:nil album:a
+                             showArt:YES circle:NO artSize:56 playing:NO disclosure:YES];
+        return cell;
+    }
+    static NSString *gid = @"agrid";
+    TPAlbumGridCell *cell = (TPAlbumGridCell *)[tv dequeueReusableCellWithIdentifier:gid];
+    if (!cell) {
+        cell = [[[TPAlbumGridCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:gid] autorelease];
+        cell.gridView.delegate = self;
+        cell.gridView.yearCaptions = YES;
+        cell.gridView.centered = YES;
+    }
+    int i = (int)ip.row * 2;
+    NSMutableArray *pair = [NSMutableArray arrayWithObject:[artist.albums objectAtIndex:i]];
+    if (i + 1 < (int)[artist.albums count]) [pair addObject:[artist.albums objectAtIndex:i + 1]];
+    cell.gridView.albums = pair;
+    return cell;
+}
+
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    if ([self isMoreRow:ip]) {
-        topExpanded = YES;
-        [tv reloadData];
-        return;
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (page == 0) {
+        NSInteger k = [self homeKindAt:ip.row];
+        if (k == kHomeSong) [[TPPlayer shared] playTracks:topTracks startIndex:[self homeIndexAt:ip.row]];
+        else if (k == kHomeMore) [self seeAllSongs];
+    } else if (page == 1 && ip.row > 0) {
+        [[TPPlayer shared] playTracks:[self songs] startIndex:(int)ip.row - 1];
+    } else if (page == 2 && !albumsGrid) {
+        TPPushAlbum(self, [artist.albums objectAtIndex:ip.row], artist.name);
     }
-    if ([self hasTop] && ip.section == 0) {
-        [[TPPlayer shared] playTracks:topTracks startIndex:(int)ip.row];
-        [tv deselectRowAtIndexPath:ip animated:YES];
-        return;
-    }
-    TPPushAlbum(self, [artist.albums objectAtIndex:ip.row], artist.name);
 }
 @end
 
@@ -1894,16 +2174,35 @@ static NSString *TPFansString(long long n) {
 @implementation TPSettingsController
 
 - (NSString *)screenTitle { return @"Settings"; }
-- (void)dealloc { [rows release]; [headerCache release]; [super dealloc]; }
+- (void)dealloc { [rows release]; [headerCache release]; [tabBar release]; [super dealloc]; }
 
 - (void)loadView {
     [super loadView];
     headerCache = [[NSMutableDictionary alloc] init];
-    header = [[TPTitleHeader alloc] initWithTitle:@"Settings" width:self.view.bounds.size.width];
+    CGFloat w = self.view.bounds.size.width;
+    header = [[TPTitleHeader alloc] initWithTitle:@"Settings" width:w];
     header.subtitleLabel.text = @"";
     table.tableHeaderView = header;
     [header release];
+    tab = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"TPSettingsTab"];      // also after a theme switch rebuilt the UI
+    if (tab < 0 || tab > 3) tab = 0;
+    tabBar = [[TPSegmentBar alloc] initWithFrame:CGRectMake(0, 0, w, 42)
+                                          titles:[NSArray arrayWithObjects:@"Overview", @"Playback", @"Interface", @"Other", nil]];
+    tabBar.selectedIndex = tab;
+    [tabBar addTarget:self action:@selector(tabChanged:) forControlEvents:UIControlEventValueChanged];
 }
+
+- (void)tabChanged:(TPSegmentBar *)bar {
+    tab = bar.selectedIndex;
+    [[NSUserDefaults standardUserDefaults] setInteger:tab forKey:@"TPSettingsTab"];
+    [self rebuildRows];
+    [table reloadData];
+    CGFloat top = table.tableHeaderView.frame.size.height;          // the new page starts under the tab bar
+    if (table.contentOffset.y > top) [table setContentOffset:CGPointMake(0, top) animated:NO];
+}
+
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return 42; }
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s { return tabBar; }
 
 static NSString *TPSizeString(unsigned long long b) {
     if (b < 1024 * 1024) return [NSString stringWithFormat:@"%.0f KB", b / 1024.0];
@@ -1919,49 +2218,61 @@ static NSString *TPSizeString(unsigned long long b) {
     TPLibrary *lib = [TPLibrary shared];
     [rows release];
     rows = [[NSMutableArray alloc] init];
-    [rows addObject:[self row:@"section" title:@"Library" sub:nil right:nil]];
-    [rows addObject:[self row:@"info" title:@"Songs" sub:nil right:[NSString stringWithFormat:@"%d", (int)[lib.tracks count]]]];
-    [rows addObject:[self row:@"info" title:@"Albums" sub:nil right:[NSString stringWithFormat:@"%d", (int)[lib.albums count]]]];
-    [rows addObject:[self row:@"info" title:@"Artists" sub:nil right:[NSString stringWithFormat:@"%d", (int)[lib.artists count]]]];
-    [rows addObject:[self row:@"info" title:@"Status" sub:nil
-                        right:lib.scanning ? ((lib.scanTotal > 0)
-                                              ? [NSString stringWithFormat:@"Scanning %d / %d", lib.scanCount, lib.scanTotal]
-                                              : @"Scanning…") : @"Up to date"]];
-    if (lib.scanning) [rows addObject:[self row:@"progress" title:@"" sub:nil right:nil]];
-    [rows addObject:[self row:@"action" title:@"Rescan Library" sub:@"rescan" right:nil]];
-    [rows addObject:[self row:@"section" title:@"Playback" sub:nil right:nil]];
-    [rows addObject:[self row:@"push" title:@"Equalizer" sub:@"eq" right:[TPEQStore summary]]];
-    if ([TPPlayer serviceInstalled]) {
-        // iPod touch 2G: no multitasking, so a launchd service keeps the music going after Home
-        [rows addObject:[self row:@"action" title:@"Play in Background" sub:@"togglebg"
-                            right:[TPPlayer backgroundPlaybackEnabled] ? @"On" : @"Off"]];
-        [rows addObject:[self row:@"info" title:@"Currently playing via" sub:nil
-                            right:[TPPlayer shared].usingBackgroundService ? @"Service" : @"This app"]];
-    } else {
-        BOOL multitasking = [[UIDevice currentDevice] respondsToSelector:@selector(isMultitaskingSupported)]
-                            && [[UIDevice currentDevice] isMultitaskingSupported];
-        [rows addObject:[self row:@"info" title:@"Background playback" sub:nil
-                            right:multitasking ? @"Built in" : @"Not installed"]];
+    if (tab == 0) {                                    // Overview: what is in the library, where it comes from, what this is
+        [rows addObject:[self row:@"section" title:@"Library" sub:nil right:nil]];
+        [rows addObject:[self row:@"info" title:@"Songs" sub:nil right:[NSString stringWithFormat:@"%d", (int)[lib.tracks count]]]];
+        [rows addObject:[self row:@"info" title:@"Albums" sub:nil right:[NSString stringWithFormat:@"%d", (int)[lib.albums count]]]];
+        [rows addObject:[self row:@"info" title:@"Artists" sub:nil right:[NSString stringWithFormat:@"%d", (int)[lib.artists count]]]];
+        [rows addObject:[self row:@"info" title:@"Status" sub:nil
+                            right:lib.scanning ? ((lib.scanTotal > 0)
+                                                  ? [NSString stringWithFormat:@"Scanning %d / %d", lib.scanCount, lib.scanTotal]
+                                                  : @"Scanning…") : @"Up to date"]];
+        if (lib.scanning) [rows addObject:[self row:@"progress" title:@"" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Rescan Library" sub:@"rescan" right:nil]];
+        [rows addObject:[self row:@"section" title:@"Music Folders" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Include iTunes Music" sub:@"toggleitunes"
+                            right:[TPLibrary iTunesMusicEnabled] ? @"On" : @"Off"]];
+        for (NSString *root in [TPLibrary scanRoots])
+            [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
+        [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
+        [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.6.0"]];
+        [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, AAC, ALAC, Opus, FLAC"]];
+    } else if (tab == 1) {                             // Playback
+        [rows addObject:[self row:@"section" title:@"Sound" sub:nil right:nil]];
+        [rows addObject:[self row:@"push" title:@"Equalizer" sub:@"eq" right:[TPEQStore summary]]];
+        [rows addObject:[self row:@"section" title:@"Shuffle" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Artist Shuffle" sub:@"toggleshuffle"
+                            right:TPBoolSetting(kArtistShuffleTopKey, YES) ? @"Top Songs" : @"All Songs"]];
+        [rows addObject:[self row:@"section" title:@"Background" sub:nil right:nil]];
+        if ([TPPlayer serviceInstalled]) {
+            // iPod touch 2G: no multitasking, so a launchd service keeps the music going after Home
+            [rows addObject:[self row:@"action" title:@"Play in Background" sub:@"togglebg"
+                                right:[TPPlayer backgroundPlaybackEnabled] ? @"On" : @"Off"]];
+            [rows addObject:[self row:@"info" title:@"Currently playing via" sub:nil
+                                right:[TPPlayer shared].usingBackgroundService ? @"Service" : @"This app"]];
+        } else {
+            BOOL multitasking = [[UIDevice currentDevice] respondsToSelector:@selector(isMultitaskingSupported)]
+                                && [[UIDevice currentDevice] isMultitaskingSupported];
+            [rows addObject:[self row:@"info" title:@"Background playback" sub:nil
+                                right:multitasking ? @"Built in" : @"Not installed"]];
+        }
+    } else if (tab == 2) {                             // Interface
+        [rows addObject:[self row:@"section" title:@"Appearance" sub:nil right:nil]];
+        [rows addObject:[self row:@"push" title:@"Theme" sub:@"theme" right:[TPTheme themeNameAtIndex:[TPTheme currentThemeIndex]]]];
+        [rows addObject:[self row:@"section" title:@"Artist Page" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Albums View" sub:@"togglealbums"
+                            right:TPBoolSetting(kArtistAlbumsGridKey, NO) ? @"Grid" : @"List"]];
+    } else {                                           // Other
+        [rows addObject:[self row:@"section" title:@"Artist Info" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Download Artist Info" sub:@"toggleartists"
+                            right:[TPArtistImages downloadsEnabled] ? @"On" : @"Off"]];
+        [rows addObject:[self row:@"info" title:@"Source" sub:nil right:@"Deezer.com"]];
+        [rows addObject:[self row:@"action" title:@"Clear Downloaded Artist Info" sub:@"clearartists"
+                            right:TPSizeString([[TPArtistImages shared] downloadedSize])]];
+        [rows addObject:[self row:@"section" title:@"Storage" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
+                            right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
     }
-    [rows addObject:[self row:@"section" title:@"Appearance" sub:nil right:nil]];
-    [rows addObject:[self row:@"push" title:@"Theme" sub:@"theme" right:[TPTheme themeNameAtIndex:[TPTheme currentThemeIndex]]]];
-    [rows addObject:[self row:@"section" title:@"Music Folders" sub:nil right:nil]];
-    [rows addObject:[self row:@"action" title:@"Include iTunes Music" sub:@"toggleitunes"
-                        right:[TPLibrary iTunesMusicEnabled] ? @"On" : @"Off"]];
-    for (NSString *root in [TPLibrary scanRoots])
-        [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
-    [rows addObject:[self row:@"section" title:@"Artist Info" sub:nil right:nil]];
-    [rows addObject:[self row:@"action" title:@"Download Artist Info" sub:@"toggleartists"
-                        right:[TPArtistImages downloadsEnabled] ? @"On" : @"Off"]];
-    [rows addObject:[self row:@"info" title:@"Source" sub:nil right:@"Deezer.com"]];
-    [rows addObject:[self row:@"action" title:@"Clear Downloaded Artist Info" sub:@"clearartists"
-                        right:TPSizeString([[TPArtistImages shared] downloadedSize])]];
-    [rows addObject:[self row:@"section" title:@"Storage" sub:nil right:nil]];
-    [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
-                        right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
-    [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-    [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.5.0"]];
-    [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, AAC, ALAC, Opus, FLAC"]];
 }
 
 - (void)libraryChanged {
@@ -2055,6 +2366,10 @@ static NSString *TPSizeString(unsigned long long b) {
                                                         delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
             [av show];
             [av release];
+        } else if ([a isEqualToString:@"toggleshuffle"]) {
+            [[NSUserDefaults standardUserDefaults] setBool:!TPBoolSetting(kArtistShuffleTopKey, YES) forKey:kArtistShuffleTopKey];
+        } else if ([a isEqualToString:@"togglealbums"]) {
+            [[NSUserDefaults standardUserDefaults] setBool:!TPBoolSetting(kArtistAlbumsGridKey, NO) forKey:kArtistAlbumsGridKey];
         } else if ([a isEqualToString:@"toggleartists"]) {
             [TPArtistImages setDownloadsEnabled:![TPArtistImages downloadsEnabled]];
         } else if ([a isEqualToString:@"clearartists"]) {

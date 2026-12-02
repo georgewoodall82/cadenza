@@ -1,4 +1,5 @@
 #import "TPTopTracks.h"
+#import <math.h>
 #import "TPArtistImages.h"
 #import "TPModels.h"
 #import "TPDeezer.h"
@@ -241,8 +242,14 @@ static NSInteger TPComparePlays(id a, id b, void *ctx) {
 #pragma mark - matching
 
 + (NSArray *)matchTracksOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit {
+    if (!artist || artist.trackCount < kMinLibraryTracks) return [NSArray array];
+    NSArray *out = [self rankedTracksOfArtist:artist titles:titles limit:limit];
+    return (int)[out count] >= kMinMatches ? out : [NSArray array];
+}
+
++ (NSArray *)rankedTracksOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit {
     NSMutableArray *out = [NSMutableArray array];
-    if (!artist || ![titles count] || TPSkipArtist(artist.name) || artist.trackCount < kMinLibraryTracks) return out;
+    if (!artist || ![titles count] || TPSkipArtist(artist.name)) return out;
 
     NSMutableDictionary *byFull = [NSMutableDictionary dictionary];     // full key -> tracks
     NSMutableDictionary *byCore = [NSMutableDictionary dictionary];     // core key -> tracks (recordings that are not a live/demo/... version)
@@ -280,7 +287,71 @@ static NSInteger TPComparePlays(id a, id b, void *ctx) {
         [usedCores addObject:core];
         [out addObject:hit];
     }
-    return (int)[out count] >= kMinMatches ? out : [NSArray array];
+    return out;
 }
+
+static NSInteger TPCompareTitles(id a, id b, void *ctx) {
+    return [[(TPTrack *)a sortTitle] compare:[(TPTrack *)b sortTitle]];
+}
+
++ (NSArray *)popularityOrderOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit {
+    NSMutableArray *all = [NSMutableArray array];
+    for (TPAlbum *al in artist.albums) [all addObjectsFromArray:al.tracks];
+    NSArray *ranked = [self rankedTracksOfArtist:artist titles:titles limit:limit];
+    TPHistory *h = [TPHistory shared];
+    NSMutableArray *playedOnly = [NSMutableArray array];
+    for (TPTrack *t in all) if ([h playsForPath:t.path] > 0) [playedOnly addObject:t];
+    NSArray *played = [self sortedByPlays:playedOnly];
+
+    NSMutableArray *out = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSUInteger n = MAX([ranked count], [played count]);
+    for (NSUInteger i = 0; i < n && (int)[out count] < limit; i++) {          // Deezer's i-th, then the i-th most played
+        if (i < [ranked count] && ![seen containsObject:[ranked objectAtIndex:i]]) {
+            [seen addObject:[ranked objectAtIndex:i]];
+            [out addObject:[ranked objectAtIndex:i]];
+        }
+        if ((int)[out count] < limit && i < [played count] && ![seen containsObject:[played objectAtIndex:i]]) {
+            [seen addObject:[played objectAtIndex:i]];
+            [out addObject:[played objectAtIndex:i]];
+        }
+    }
+    if ((int)[out count] < limit) {                                           // not enough: random ones fill the rest
+        NSMutableArray *rest = [NSMutableArray array];
+        for (TPTrack *t in all) if (![seen containsObject:t]) [rest addObject:t];
+        for (int i = (int)[rest count] - 1; i > 0; i--) [rest exchangeObjectAtIndex:i withObjectAtIndex:(int)(arc4random() % (uint32_t)(i + 1))];
+        int room = limit - (int)[out count];
+        [out addObjectsFromArray:(int)[rest count] > room ? [rest subarrayWithRange:NSMakeRange(0, (NSUInteger)room)] : rest];
+    }
+    return out;
+}
+
+static NSInteger TPCompareKeyDesc(id a, id b, void *ctx) {
+    double ka = [[(NSArray *)a objectAtIndex:0] doubleValue], kb = [[(NSArray *)b objectAtIndex:0] doubleValue];
+    return ka > kb ? NSOrderedAscending : (ka < kb ? NSOrderedDescending : NSOrderedSame);
+}
+
+// Weighted random order without replacement (Efraimidis-Spirakis): each track gets the key ln(u) / w with u uniform in (0,1) and
+// w = 1 / (position + 10)^2; sorting by key, largest first, draws every track with probability proportional to its weight at each step.
++ (NSArray *)weightedShuffle:(NSArray *)ranked {
+    if ([ranked count] < 2) return ranked;
+    NSMutableArray *keyed = [NSMutableArray arrayWithCapacity:[ranked count]];
+    for (NSUInteger i = 0; i < [ranked count]; i++) {
+        double u = ((double)arc4random() + 1.0) / 4294967297.0;
+        double key = log(u) * ((double)i + 10.0) * ((double)i + 10.0);          // log(u) / (1 / (i + 10)^2)
+        [keyed addObject:[NSArray arrayWithObjects:[NSNumber numberWithDouble:key], [ranked objectAtIndex:i], nil]];
+    }
+    NSArray *sorted = [keyed sortedArrayUsingFunction:TPCompareKeyDesc context:NULL];
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:[sorted count]];
+    for (NSArray *k in sorted) [out addObject:[k objectAtIndex:1]];
+    return out;
+}
+
++ (NSArray *)smartShuffleOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit {
+    return [self weightedShuffle:[self popularityOrderOfArtist:artist titles:titles limit:limit]];
+}
+
++ (NSArray *)sortedByPlays:(NSArray *)tracks { return [tracks sortedArrayUsingFunction:TPComparePlays context:[TPHistory shared]]; }
++ (NSArray *)sortedByTitle:(NSArray *)tracks { return [tracks sortedArrayUsingFunction:TPCompareTitles context:NULL]; }
 
 @end

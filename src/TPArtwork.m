@@ -67,7 +67,7 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
         smallCache = [[NSCache alloc] init];
         [smallCache setCountLimit:160];
         cardCache = [[NSCache alloc] init];
-        [cardCache setCountLimit:48];
+        [cardCache setCountLimit:96];
         stack = [[NSMutableArray alloc] init];
         lowStack = [[NSMutableArray alloc] init];
         pending = [[NSMutableSet alloc] init];
@@ -213,12 +213,36 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
 }
 
 - (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side {
+    return [self cardForAlbum:album side:side caption:nil];
+}
+
+- (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side caption:(NSString *)caption {
+    return [self cardForAlbum:album side:side caption:caption background:NO];
+}
+
+- (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side caption:(NSString *)caption background:(BOOL)background {
     if (!album) return nil;
-    UIImage *img = [cardCache objectForKey:album.key];
+    // one card per album, size and caption: the grid, the artist page's shelf and its year captions all differ
+    NSString *cardKey = [NSString stringWithFormat:@"%@|c%d%@", album.key, (int)side, caption ? @"y" : @""];
+    UIImage *img = [cardCache objectForKey:cardKey];
     if (img) return img;
-    NSString *key = [album.key stringByAppendingString:@"|c"];
+    NSString *key = [cardKey stringByAppendingString:@"|p"];                                   // key in `pending`
     [cond lock];
-    if (![pending containsObject:key]) {
+    if ([pending containsObject:key]) {
+        if (!background) {
+            for (NSUInteger i = 0; i < [lowStack count]; i++) {                                // visible now: out of the background lane
+                NSDictionary *r = [lowStack objectAtIndex:i];
+                if ([[r objectForKey:@"key"] isEqualToString:key]) {
+                    [r retain];
+                    [lowStack removeObjectAtIndex:i];
+                    [stack addObject:r];
+                    [r release];
+                    [cond signal];
+                    break;
+                }
+            }
+        }
+    } else {
         TPTrack *t = [album artworkTrack];
         if (t) {
             [self enqueueLocked:[NSDictionary dictionaryWithObjectsAndKeys:
@@ -230,7 +254,9 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
                                  [NSNumber numberWithBool:YES], @"card",
                                  [NSNumber numberWithFloat:(float)side], @"side",
                                  album.title ? album.title : @"", @"title",
-                                 album.artist ? album.artist : @"", @"artist", nil]];
+                                 caption ? caption : (album.artist ? album.artist : @""), @"artist",
+                                 cardKey, @"cardKey", nil]
+                       background:background];
         }
     }
     [cond unlock];
@@ -242,6 +268,13 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
 
 - (BOOL)albumHasNoArtwork:(TPAlbum *)album {
     return album && [missing containsObject:album.key];
+}
+
+- (void)setBackgroundPaused:(BOOL)paused {
+    [cond lock];
+    bgPaused = paused;
+    if (!paused) [cond signal];
+    [cond unlock];
 }
 
 - (void)purgeMemory {
@@ -282,12 +315,13 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
     for (;;) {
         NSAutoreleasePool *p2 = [[NSAutoreleasePool alloc] init];
         [cond lock];
-        while ([stack count] == 0 && [lowStack count] == 0) [cond wait];
+        while ([stack count] == 0 && ([lowStack count] == 0 || bgPaused)) [cond wait];
         // what is on screen first; covers nobody can see yet (offscreen shelf tiles) only when nothing else is waiting
         NSMutableArray *from = [stack count] ? stack : lowStack;
         NSDictionary *req = [[from lastObject] retain];
         [from removeLastObject];
         [cond unlock];
+        [NSThread setThreadPriority:from == lowStack ? 0.1 : 0.35];      // work nobody waits for yields to the main thread
         [self process:req];
         [req release];
         // caught up: let the views whose requests were dropped ask again (they only do if they are still on screen)
@@ -430,7 +464,7 @@ static NSString *TPSmallSuffix(int size, BOOL circle) {
                                                   artist:[req objectForKey:@"artist"]
                                                     side:[[req objectForKey:@"side"] floatValue]
                                                    scale:scale];
-    if (img && gen == [TPTheme generation]) [cardCache setObject:img forKey:[req objectForKey:@"album"]];
+    if (img && gen == [TPTheme generation]) [cardCache setObject:img forKey:[req objectForKey:@"cardKey"]];
 }
 
 - (void)finishMissing:(NSString *)key albumKey:(NSString *)albumKey {

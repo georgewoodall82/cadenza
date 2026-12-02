@@ -27,6 +27,7 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px);
     NSString *dir;
     CGFloat scale;
     BOOL started;
+    BOOL bgPaused;                // the background lane is not served (a page is being scrolled); guarded by cond
 }
 + (TPArtworkStore *)shared;
 
@@ -37,12 +38,22 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px);
 // Album-grid card: rounded cover plus title and artist, pre-rendered at exactly the size it is shown
 // (side = cover edge in points). Same miss behaviour as above; albums without cover get a placeholder card.
 - (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side;
+// The same with `caption` printed where the artist's name goes (the artist page prints the year). Cached apart from the plain card.
+- (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side caption:(NSString *)caption;
+// background = nobody is looking at it yet (loaded ahead of time): served only when nothing on screen is waiting, newest request first.
+// A later call without it moves a card that is still waiting to the front. Cards are cached per size and caption.
+- (UIImage *)cardForAlbum:(TPAlbum *)album side:(CGFloat)side caption:(NSString *)caption background:(BOOL)background;
 // Cover for list rows, pre-rendered at exactly `size` points (circle = artist style). Same miss behaviour.
 - (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle;
 // background = the view is not visible right now (a shelf tile scrolled out of sight): the cover is still loaded, but only
 // after everything on screen, so the first screen does not wait behind covers nobody can see.
 - (UIImage *)smallForAlbum:(TPAlbum *)album size:(CGFloat)size circle:(BOOL)circle background:(BOOL)background;
 - (BOOL)albumHasNoArtwork:(TPAlbum *)album;
+
+// While YES the background lane (covers loaded ahead of time) is not served and the worker drops to a lower priority for it; requests
+// for what is on screen still are. A page sets it while the user is scrolling it, so on a single-core 2G the worker's decoding and
+// rendering does not compete with the scroll for the CPU. Pass NO to let the queued work continue.
+- (void)setBackgroundPaused:(BOOL)paused;
 
 - (void)purgeMemory;
 // After a theme switch: drops the derived images (album cards carry the theme's colours, list art may carry its

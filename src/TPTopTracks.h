@@ -34,6 +34,23 @@ extern NSString *const TPTopTracksDidLoadNotification;   // userInfo: name (the 
 // few tracks). When none was played yet: the first `limit` songs A-Z, as a placeholder (check -[TPHistory playsForPath:]). Main thread.
 + (NSArray *)mostPlayedTracksOfArtist:(TPArtist *)artist limit:(int)limit;
 
+// Every library track of `artist` that matches one of `titles`, in ranking order (no minimum), at most `limit`: the front of the
+// Songs page when sorted by popularity.
++ (NSArray *)rankedTracksOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit;
+// `tracks` most played first (never-played ones, and ties, A-Z) / A-Z.
++ (NSArray *)sortedByPlays:(NSArray *)tracks;
++ (NSArray *)sortedByTitle:(NSArray *)tracks;
+
+// The artist's Shuffle: up to `limit` (100) of the artist's tracks ordered from most to least popular, then played in a random order that
+// favours the front. The list is Deezer's ranking (`titles`, may be nil) and the most played tracks, taken alternately (Deezer's first,
+// a track already taken is skipped), then filled up with random tracks of the artist if that is not enough. The playing order is a
+// weighted shuffle of it: every track plays once, but the one at position i is drawn with weight 1/(i+10)^2, so the top of the list
+// tends to come first without being fixed (simulated: about 3 in 4 of the first ten songs come from the top 25 of 100; the top song
+// plays 7th on average, the 100th around 75th).
++ (NSArray *)popularityOrderOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit;
++ (NSArray *)weightedShuffle:(NSArray *)ranked;
++ (NSArray *)smartShuffleOfArtist:(TPArtist *)artist titles:(NSArray *)titles limit:(int)limit;
+
 - (void)forgetArtist:(NSString *)name;   // after the user picked another Deezer artist
 - (void)clearCache;
 @end

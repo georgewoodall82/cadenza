@@ -40,6 +40,13 @@ jailbreak on some iOS versions, see [Option 4](#option-4-no-jailbreak-the-ipa-wi
 * **An Albums page made for big libraries.** Shelves of covers on top (*Recently Played*, *Recently Added*, *Discover*,
   *Heavy Rotation*, a throwback like *From the 90s*), a **Random** button that plays a random album, then your whole
   library as a cover grid or an indexed list with sticky letter headers, an A-Z / decade index, sorting, and a global search (tap any search bar) that groups matches under Artists, Albums and Songs.
+* **An artist page with Top Songs.** A picture and name, a **Shuffle** that favours the artist's most popular songs (or
+  plays everything evenly, your choice in Settings > Playback), and Home / Songs / Albums tabs. Top Songs follow Deezer's
+  ranking (matched to the files you own) and fall back to your most played tracks offline. Songs sort by popularity,
+  plays or A-Z; albums show their year, as a list or a grid (Settings > Interface). Artist pictures and rankings come from
+  Deezer's public API, are cached on the device, and Settings > Other > Download Artist Info turns that off. If it picks the
+  wrong artist, choose the right one by hand from the picture menu.
+* **Settings in tabs.** Overview, Playback, Interface and Other.
 * **Keeps playing when you press Home**, on every iOS version. Anything that multitasks uses iOS multitasking; the few
   old devices that cannot (an iPod touch 2G on iOS 4.2.1) get a tiny background service installed automatically.
 * **Lock-screen and Control Center info** with cover art (iOS 5+), headphone-remote controls, pause on unplug,

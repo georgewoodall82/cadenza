@@ -60,15 +60,24 @@ UIEdgeInsets TPWindowSafeInsets(UIWindow *window);
 - (void)albumGridDidSelectAlbum:(TPAlbum *)album;
 @end
 
+// What the artist page prints under an album instead of the artist's name (that page is all one artist): the year, else the song count.
+NSString *TPAlbumYearCaption(TPAlbum *album);
+
 @interface TPAlbumGridRowView : UIView {
     NSArray *albums;
     int pressed;
     id<TPAlbumGridDelegate> delegate;
+    BOOL yearCaptions;
+    BOOL centered;
 }
 @property (nonatomic, retain) NSArray *albums;
+@property (nonatomic, assign) BOOL yearCaptions;     // cards show TPAlbumYearCaption instead of the artist
 @property (nonatomic, assign) id<TPAlbumGridDelegate> delegate;
+@property (nonatomic, assign) BOOL centered;         // no A-Z index strip on this page: the two tiles are centred (else 12 pt are left free on the right)
 + (CGFloat)rowHeightForWidth:(CGFloat)w;
 + (CGFloat)tileWidthForWidth:(CGFloat)w;
++ (CGFloat)rowHeightForWidth:(CGFloat)w centered:(BOOL)centered;
++ (CGFloat)tileWidthForWidth:(CGFloat)w centered:(BOOL)centered;
 // Height of a pre-rendered card (cover + title + artist) for a tile of this width.
 + (CGFloat)cardHeightForSide:(CGFloat)side;
 // Renders cover (nil = placeholder) with rounded corners plus title / artist into one opaque bitmap.
@@ -232,8 +241,14 @@ void TPDimTitleOnPress(UIButton *b);
     TPAlbum *album;
     CGFloat side;
     BOOL drewCover;              // the last draw had the real cover (nothing to redo when the tile comes back on screen)
+    NSString *caption;
+    BOOL prerendered;
 }
 @property (nonatomic, retain) TPAlbum *album;
+// Cover, title and caption come as ONE bitmap rendered on the artwork worker (the same card the album grid uses), so drawing the tile
+// is a single blit: no string drawing or clipping on the main thread when a shelf scrolls into view. The artist page uses this.
+@property (nonatomic, assign) BOOL prerendered;
+@property (nonatomic, copy) NSString *caption;       // printed under the title instead of the artist (nil = the artist)
 + (CGFloat)heightForSide:(CGFloat)side;
 - (id)initWithAlbum:(TPAlbum *)a x:(CGFloat)x side:(CGFloat)side;
 @end

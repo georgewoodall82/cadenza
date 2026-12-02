@@ -300,11 +300,21 @@ static void TPStyleAccentButton(UIButton *b) {
 
 #pragma mark - Album grid
 
-@implementation TPAlbumGridRowView
-@synthesize albums, delegate;
+NSString *TPAlbumYearCaption(TPAlbum *album) {
+    if (album.year > 0) return [NSString stringWithFormat:@"%d", album.year];
+    int n = (int)[album.tracks count];
+    return [NSString stringWithFormat:@"%d song%@", n, n == 1 ? @"" : @"s"];
+}
 
-+ (CGFloat)tileWidthForWidth:(CGFloat)w { return floorf((w - 14 * 3 - 12) / 2); }    // 12 pt spare on the right for the index strip
-+ (CGFloat)rowHeightForWidth:(CGFloat)w { return [self tileWidthForWidth:w] + 12 + 6 + 17 + 16 + 12; }
+@implementation TPAlbumGridRowView
+@synthesize albums, delegate, yearCaptions, centered;
+
++ (CGFloat)tileWidthForWidth:(CGFloat)w centered:(BOOL)c { return floorf((w - 14 * 3 - (c ? 0 : 12)) / 2); }    // else 12 pt spare on the right for the index strip
++ (CGFloat)tileWidthForWidth:(CGFloat)w { return [self tileWidthForWidth:w centered:NO]; }
++ (CGFloat)rowHeightForWidth:(CGFloat)w centered:(BOOL)c { return [self tileWidthForWidth:w centered:c] + 12 + 6 + 17 + 16 + 12; }
++ (CGFloat)rowHeightForWidth:(CGFloat)w { return [self rowHeightForWidth:w centered:NO]; }
+// x of the first tile: the plain 14 pt margin, or half of what is left over once both tiles and the gap are placed.
++ (CGFloat)leftMarginForWidth:(CGFloat)w tile:(CGFloat)tw centered:(BOOL)c { return c ? floorf((w - 2 * tw - 14) / 2) : 14; }
 + (CGFloat)cardHeightForSide:(CGFloat)side { return side + 6 + 17 + 16; }
 
 + (UIImage *)renderCardWithArt:(UIImage *)art title:(NSString *)title artist:(NSString *)artist
@@ -377,12 +387,13 @@ static void TPStyleAccentButton(UIButton *b) {
     CGRect b = self.bounds;
     [[TPTheme background] setFill];
     CGContextFillRect(c, b);
-    CGFloat tw = [TPAlbumGridRowView tileWidthForWidth:b.size.width];
+    CGFloat tw = [TPAlbumGridRowView tileWidthForWidth:b.size.width centered:centered];
+    CGFloat x0 = [TPAlbumGridRowView leftMarginForWidth:b.size.width tile:tw centered:centered];
     for (int i = 0; i < (int)[albums count] && i < 2; i++) {
         TPAlbum *al = [albums objectAtIndex:i];
-        CGFloat x = 14 + i * (tw + 14);
+        CGFloat x = x0 + i * (tw + 14);
         CGRect ar = CGRectMake(x, 12, tw, tw);
-        UIImage *card = [[TPArtworkStore shared] cardForAlbum:al side:tw];
+        UIImage *card = [[TPArtworkStore shared] cardForAlbum:al side:tw caption:yearCaptions ? TPAlbumYearCaption(al) : nil];
         if (card) {
             [card drawAtPoint:CGPointMake(x, 12)];
         } else {
@@ -402,9 +413,10 @@ static void TPStyleAccentButton(UIButton *b) {
 }
 
 - (int)tileAtPoint:(CGPoint)p {
-    CGFloat tw = [TPAlbumGridRowView tileWidthForWidth:self.bounds.size.width];
+    CGFloat tw = [TPAlbumGridRowView tileWidthForWidth:self.bounds.size.width centered:centered];
+    CGFloat x0 = [TPAlbumGridRowView leftMarginForWidth:self.bounds.size.width tile:tw centered:centered];
     for (int i = 0; i < (int)[albums count] && i < 2; i++) {
-        CGFloat x = 14 + i * (tw + 14);
+        CGFloat x = x0 + i * (tw + 14);
         if (p.x >= x && p.x <= x + tw && p.y >= 12 && p.y <= 12 + tw + 40) return i;
     }
     return -1;
@@ -1132,7 +1144,7 @@ void TPMakeResponsive(UIScrollView *sv) {
 #pragma mark - Shelf tile
 
 @implementation TPShelfTile
-@synthesize album;
+@synthesize album, caption, prerendered;
 
 + (CGFloat)heightForSide:(CGFloat)side { return side + 6 + 17 + 16; }
 
@@ -1150,7 +1162,7 @@ void TPMakeResponsive(UIScrollView *sv) {
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [album release];
+    [album release]; [caption release];
     [super dealloc];
 }
 
@@ -1186,6 +1198,26 @@ void TPMakeResponsive(UIScrollView *sv) {
     // below the fold: those covers load after the visible ones instead of in front of them.
     BOOL visible = NO;
     if (self.window) visible = CGRectIntersectsRect([self convertRect:self.bounds toView:nil], self.window.bounds);
+    if (prerendered) {
+        UIImage *card = [[TPArtworkStore shared] cardForAlbum:album side:side caption:caption background:!visible];
+        drewCover = (card != nil);
+        if (card) {
+            [card drawAtPoint:CGPointZero];
+        } else {
+            TPAddRoundedRect(c, ar, 6);
+            [sEmpty setFill];
+            CGContextFillPath(c);
+        }
+        if (self.highlighted) {
+            [[UIColor colorWithWhite:0 alpha:0.4f] setFill];
+            CGContextSaveGState(c);
+            TPAddRoundedRect(c, ar, 6);
+            CGContextClip(c);
+            CGContextFillRect(c, ar);
+            CGContextRestoreGState(c);
+        }
+        return;
+    }
     UIImage *img = [[TPArtworkStore shared] smallForAlbum:album size:side circle:NO background:!visible];
     drewCover = (img != nil);
     if (img) {
@@ -1206,7 +1238,7 @@ void TPMakeResponsive(UIScrollView *sv) {
     [[TPTheme textPrimary] set];
     [album.title drawInRect:CGRectMake(0, side + 6, side, 17) withFont:sFGridTitle lineBreakMode:UILineBreakModeTailTruncation];
     [[TPTheme textSecondary] set];
-    [album.artist drawInRect:CGRectMake(0, side + 23, side, 16) withFont:sFGridSub lineBreakMode:UILineBreakModeTailTruncation];
+    [caption ? caption : album.artist drawInRect:CGRectMake(0, side + 23, side, 16) withFont:sFGridSub lineBreakMode:UILineBreakModeTailTruncation];
 }
 @end
 

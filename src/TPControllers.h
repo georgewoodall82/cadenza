@@ -80,16 +80,26 @@
 // Artist page: picture (Deezer or the user's own, tap to change) over a coloured blur, then the albums.
 @interface TPArtistDetailController : UIViewController <UITableViewDataSource, UITableViewDelegate,
                                                          TPChoiceSheetDelegate, UIImagePickerControllerDelegate,
-                                                         UINavigationControllerDelegate> {
+                                                         UINavigationControllerDelegate, TPAlbumGridDelegate> {
     TPArtist *artist;
     NSString *backTitle;
     UITableView *table;
     TPArtistHeaderView *headerView;   // owned by the table
-    NSArray *topTracks;               // library tracks of this artist, Deezer's most popular first, else the most played (nil = no section)
+    TPSegmentBar *tabBar;             // Home | Songs | Albums: the table's one section header, so it sticks under the top bar
+    TPSegmentBar *sortBar;            // Songs page: Popular | Most Played | A-Z (a row at the top of that page)
+    UIScrollView *shelf;              // Home page: the albums shelf (kept, so its scroll position survives reloads)
+    int page;                         // 0 Home, 1 Songs, 2 Albums
+    int songSort;                     // 0 Popular (Deezer), 1 Most Played, 2 A-Z; saved in NSUserDefaults
+    NSArray *allTracks;               // every library track of the artist
+    NSArray *deezerTitles;            // Deezer's ranking, nil = none known yet
+    NSArray *topTracks;               // Home "Top Songs": Deezer's most popular (else most played, else A-Z) library tracks, ten
     BOOL topIsLocal;                  // topTracks is the local most-played list (no Deezer ranking yet / offline / downloads off)
     BOOL topIsPlaceholder;            // nothing played yet: the artist's songs A-Z stand in (headed "Songs")
-    BOOL topExpanded;                 // "Show All" tapped: all ten rows instead of three
-    NSMutableDictionary *headerCache;
+    NSArray *songList;                // the Songs page in the current order; nil = rebuild on next use
+    NSArray *homeRows;                // Home page rows, NSNumber = kind * 1000 + index
+    BOOL didAppearOnce;
+    BOOL scrollPaused;                // the artwork store's background lane is paused while the user scrolls this page
+    BOOL albumsGrid;                  // Albums page: cover grid (YES) or list, from Settings -> Interface
 }
 - (id)initWithArtist:(TPArtist *)a backTitle:(NSString *)bt;
 @end
@@ -115,9 +125,12 @@
 - (id)initWithBackTitle:(NSString *)bt;
 @end
 
+// Settings: a sticky Overview | Playback | Interface | Other tab bar over one list; `rows` is the page that tab shows.
 @interface TPSettingsController : TPBaseController {
     NSMutableArray *rows;
     NSMutableDictionary *headerCache;
+    TPSegmentBar *tabBar;
+    int tab;                          // 0 Overview, 1 Playback, 2 Interface, 3 Other; saved in NSUserDefaults (TPSettingsTab)
 }
 @end
 
