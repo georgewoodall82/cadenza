@@ -31,6 +31,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>1.6.0</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cadenza receives music from a browser on your Wi-Fi network when you start a transfer.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIBackgroundModes</key>
