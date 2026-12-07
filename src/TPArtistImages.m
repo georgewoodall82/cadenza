@@ -4,6 +4,7 @@
 #import "TPTheme.h"
 #import <ImageIO/ImageIO.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <sys/stat.h>
 
 NSString *const TPArtistImageDidChangeNotification = @"TPArtistImageDidChange";
 NSString *const TPArtistListImageDidLoadNotification = @"TPArtistListImageDidLoad";
@@ -133,6 +134,14 @@ static BOOL TPWriteJPEG(CGImageRef cg, NSString *path) {
     return ok;
 }
 
+// Modification time as nanoseconds, 0 when the file is missing. (stat: NSFileManager's attributes build a dictionary and look
+// up the owner's name, a lot for something asked per list row.)
+static long long TPMTime(NSString *path) {
+    struct stat st;
+    if (stat([path fileSystemRepresentation], &st) != 0) return 0;
+    return (long long)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
+}
+
 static UIImage *TPLoadSquare(NSString *path, int px) {
     CGImageSourceRef src = CGImageSourceCreateWithURL((CFURLRef)[NSURL fileURLWithPath:path], NULL);
     if (!src) return nil;
@@ -182,6 +191,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
         listCache = [[NSCache alloc] init];
         [listCache setCountLimit:140];
         listStack = [[NSMutableArray alloc] init];
+        hashCache = [[NSMutableDictionary alloc] init];
         scale = [[UIScreen mainScreen] scale];
         if (scale < 1.0f) scale = 1.0f;
         gPicPx = (int)ceilf(150.0f * scale);
@@ -203,7 +213,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
 }
 
 - (void)dealloc {
-    [cache release]; [listCache release]; [listStack release]; [onDisk release]; [stack release]; [pending release]; [settled release]; [failed release]; [cond release]; [dir release];
+    [cache release]; [listCache release]; [listStack release]; [onDisk release]; [hashCache release]; [listSuffix release]; [stack release]; [pending release]; [settled release]; [failed release]; [cond release]; [dir release];
     [super dealloc];
 }
 
@@ -254,14 +264,34 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
         if ([[n pathExtension] isEqualToString:@"jpg"]) [onDisk addObject:[n stringByDeletingPathExtension]];
 }
 
+// md5 of a lower-case name, remembered: list rows ask on every draw and MD5 + hex is not free on an ARM11. Main thread only.
+- (NSString *)hashForKey:(NSString *)lk {
+    NSString *h = [hashCache objectForKey:lk];
+    if (!h) {
+        if ([hashCache count] > 4000) [hashCache removeAllObjects];
+        h = TPMD5Hex(lk);
+        [hashCache setObject:h forKey:lk];
+    }
+    return h;
+}
+
 - (UIImage *)listImageForArtist:(NSString *)name size:(CGFloat)size {
     if (![name length]) return nil;
     NSString *lk = TPKey(name);
-    NSString *key = [NSString stringWithFormat:@"%@|%d", lk, (int)size];
+    int sz = (int)size;
+    if (!listSuffix || sz != listSuffixSize) {
+        [listSuffix release];
+        listSuffix = [[NSString stringWithFormat:@"|%d", sz] retain];
+        listSuffixSize = sz;
+        BOOL known = NO;
+        for (int i = 0; i < listSizeCount; i++) if (listSizes[i] == sz) known = YES;
+        if (!known && listSizeCount < 8) listSizes[listSizeCount++] = sz;
+    }
+    NSString *key = [lk stringByAppendingString:listSuffix];
     UIImage *img = [listCache objectForKey:key];
     if (img) return img;
     if (!onDisk) [self rebuildOnDisk];
-    if (![onDisk containsObject:TPMD5Hex(lk)]) return nil;          // nothing downloaded: no work at all
+    if (![onDisk containsObject:[self hashForKey:lk]]) return nil;          // nothing downloaded: no work at all
     [cond lock];
     if (![pending containsObject:key]) {
         [pending addObject:key];
@@ -284,13 +314,26 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
 - (BOOL)hasDiskPictureForArtist:(NSString *)name {
     if (![name length]) return NO;
     if (!onDisk) [self rebuildOnDisk];
-    return [onDisk containsObject:TPMD5Hex(TPKey(name))];
+    return [onDisk containsObject:[self hashForKey:TPKey(name)]];
 }
 
-// main thread: the set of pictures changed, so rows must be rebuilt
+- (void)setListLoadingPaused:(BOOL)paused {
+    [cond lock];
+    listPaused = paused;
+    if (!paused) [cond signal];
+    [cond unlock];
+}
+
+// main thread: one artist's picture changed (or the whole set, name nil), so its baked circles must be made again. Only that
+// artist's: the others on screen keep theirs instead of all being baked again at once.
 - (void)picturesChanged:(NSString *)name found:(BOOL)found {
-    [listCache removeAllObjects];
-    if (found && onDisk && [name length]) [onDisk addObject:TPMD5Hex(TPKey(name))];
+    if ([name length]) {
+        NSString *lk = TPKey(name);
+        for (int i = 0; i < listSizeCount; i++) [listCache removeObjectForKey:[lk stringByAppendingFormat:@"|%d", listSizes[i]]];
+        if (found && onDisk) [onDisk addObject:[self hashForKey:lk]];     // (a removal updates onDisk itself)
+    } else {
+        [listCache removeAllObjects];
+    }
 }
 
 - (BOOL)hasPictureForArtist:(NSString *)name {
@@ -337,8 +380,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
     [self drop:[self pathFor:lk ext:kNoneExt]];
     [self touch:[self pathFor:lk ext:@"hide"]];
     [cache removeObjectForKey:lk];
-    [listCache removeAllObjects];
-    [onDisk removeObject:TPMD5Hex(lk)];
+    [onDisk removeObject:[self hashForKey:lk]];
     [cond lock];
     [settled addObject:lk];
     [cond unlock];
@@ -394,7 +436,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
     for (;;) {
         NSAutoreleasePool *p2 = [[NSAutoreleasePool alloc] init];
         [cond lock];
-        while ([stack count] == 0 && [listStack count] == 0) [cond wait];
+        while ([stack count] == 0 && ([listStack count] == 0 || listPaused)) [cond wait];
         NSMutableArray *from = [stack count] ? stack : listStack;       // explicit requests first, then list pictures
         NSDictionary *req = [[from lastObject] retain];
         [from removeLastObject];
@@ -428,8 +470,8 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
     }
 }
 
-- (void)postChange:(NSString *)name {
-    [self picturesChanged:name found:YES];
+- (void)postChange:(NSString *)name {          // (only used when a picture was removed)
+    [self picturesChanged:name found:NO];
     [[NSNotificationCenter defaultCenter] postNotificationName:TPArtistImageDidChangeNotification object:self
                                                       userInfo:[NSDictionary dictionaryWithObject:name forKey:@"name"]];
 }
@@ -452,10 +494,8 @@ typedef enum { TPLookupFound, TPLookupNothing, TPLookupSkipped, TPLookupNetworkF
         // The small copy (~5x less to decode on a 2G) is used when it is at least as new as the full picture; otherwise
         // (older pictures, or a replaced one) it is made now, from the full one, for next time.
         NSString *jpg = [self pathFor:lk ext:@"jpg"], *thm = [self pathFor:lk ext:@"thm"];
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSDate *tj = [[fm attributesOfItemAtPath:jpg error:NULL] objectForKey:NSFileModificationDate];
-        NSDate *tt = [[fm attributesOfItemAtPath:thm error:NULL] objectForKey:NSFileModificationDate];
-        if (tj && tt && [tt compare:tj] != NSOrderedAscending) sq = TPLoadSquare(thm, kListPx);
+        long long tj = TPMTime(jpg), tt = TPMTime(thm);
+        if (tj && tt && tt >= tj) sq = TPLoadSquare(thm, kListPx);
         if (!sq) {
             UIImage *full = TPLoadSquare(jpg, gPicPx);
             if (full && full.CGImage) {

@@ -565,6 +565,19 @@ static void TPDrawIcon(TPIcon icon, CGContextRef c, CGFloat s, UIColor *color) {
             CGContextAddLineToPoint(c, s * 0.86f, s * 0.22f);
             CGContextStrokePath(c);
             break;
+        case TPIconLyrics: {                              // speech bubble with two lines of text
+            CGContextSetLineWidth(c, s * 0.075f);
+            TPAddRoundedRect(c, CGRectMake(s * 0.10f, s * 0.14f, s * 0.80f, s * 0.54f), s * 0.14f);
+            CGContextStrokePath(c);
+            TPTriangle(c, s * 0.26f, s * 0.66f, s * 0.26f, s * 0.88f, s * 0.52f, s * 0.66f);
+            CGContextFillPath(c);
+            CGContextMoveToPoint(c, s * 0.28f, s * 0.34f);
+            CGContextAddLineToPoint(c, s * 0.72f, s * 0.34f);
+            CGContextMoveToPoint(c, s * 0.28f, s * 0.50f);
+            CGContextAddLineToPoint(c, s * 0.56f, s * 0.50f);
+            CGContextStrokePath(c);
+            break;
+        }
         case TPIconQueue: {
             CGContextSetLineWidth(c, s * 0.085f);
             for (int i = 0; i < 3; i++) {

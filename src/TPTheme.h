@@ -18,7 +18,8 @@ typedef enum {
     TPIconTabSettings,
     TPIconSearch,
     TPIconQueue,
-    TPIconCheck
+    TPIconCheck,
+    TPIconLyrics
 } TPIcon;
 
 // Every colour a theme defines (the table is in TPThemeData.h). Add new ones before TPColorCount.

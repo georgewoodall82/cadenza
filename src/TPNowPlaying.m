@@ -3,6 +3,8 @@
 #import "TPTheme.h"
 #import "TPArtwork.h"
 #import "TPModels.h"
+#import "TPLyrics.h"
+#import "TPArtistImages.h"
 #import <QuartzCore/QuartzCore.h>
 
 @implementation TPNowPlayingController
@@ -11,6 +13,9 @@
 - (void)dealloc {
     [queueRows release];
     [timer invalidate];
+    [lyricsTimer invalidate];
+    lyricsView.delegate = nil;
+    [lyricsPath release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [shownKey release];
     [artShownKey release];
@@ -72,6 +77,9 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:[TPTheme ink75]]);
     [v addSubview:queueButton];
 
+    lyricsButton = TPIconButton(CGRectMake(8, 4, 56, 38), @selector(toggleLyrics), self);
+    [v addSubview:lyricsButton];
+
     queueTable = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, topPad - 2, W, titleY - 8 - (topPad - 2)) style:UITableViewStylePlain];
     queueTable.backgroundColor = [UIColor clearColor];
     queueTable.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -81,6 +89,29 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     queueTable.hidden = YES;
     [v addSubview:queueTable];
     [queueTable release];
+
+    // lyrics page: a small cover + title / artist row, then the lyrics down to the scrubber
+    CGFloat headY = topPad;
+    miniArt = [[UIImageView alloc] initWithFrame:CGRectMake(24, headY, 40, 40)];
+    miniArt.layer.cornerRadius = 5;
+    miniArt.layer.masksToBounds = YES;
+    miniArt.hidden = YES;
+    [v addSubview:miniArt];
+    [miniArt release];
+    miniTitle = TPLabel(CGRectMake(74, headY + 1, W - 74 - 24, 20), [TPTheme boldFont:16], [TPTheme ink], UITextAlignmentLeft);
+    miniTitle.hidden = YES;
+    [v addSubview:miniTitle];
+    miniArtist = TPLabel(CGRectMake(74, headY + 21, W - 74 - 24, 18), [TPTheme font:14], [TPTheme accent], UITextAlignmentLeft);
+    miniArtist.hidden = YES;
+    [v addSubview:miniArtist];
+    CGFloat lyricsTop = headY + 46;
+    CGFloat lyricsH = scrubY - 2 - lyricsTop;
+    if (lyricsH < 80) lyricsH = 80;
+    lyricsView = [[TPLyricsView alloc] initWithFrame:CGRectMake(0, lyricsTop, W, lyricsH)];
+    lyricsView.delegate = self;
+    lyricsView.hidden = YES;
+    [v addSubview:lyricsView];
+    [lyricsView release];
 
     artView = [[UIImageView alloc] initWithFrame:CGRectMake((W - artSize) / 2, artY, artSize, artSize)];
     artView.layer.cornerRadius = 8;
@@ -148,8 +179,18 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 
     UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
     sw.direction = UISwipeGestureRecognizerDirectionDown;
+    sw.delegate = self;
     [v addGestureRecognizer:sw];
     [sw release];
+
+    showingLyrics = [[NSUserDefaults standardUserDefaults] boolForKey:@"TPLyricsShown"];
+    [self applyMode];
+}
+
+// Scrolling the lyrics downwards must not close the sheet.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    if (showingLyrics && [touch.view isDescendantOfView:lyricsView]) return NO;
+    return YES;
 }
 
 - (void)viewDidLoad {
@@ -159,6 +200,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [nc addObserver:self selector:@selector(stateChanged) name:TPPlayerStateChangedNotification object:nil];
     [nc addObserver:self selector:@selector(artLoaded:) name:TPArtworkDidLoadNotification object:nil];
     [nc addObserver:self selector:@selector(queueChanged) name:TPPlayerQueueChangedNotification object:nil];
+    [nc addObserver:self selector:@selector(lyricsLoaded:) name:TPLyricsDidLoadNotification object:nil];
     [self trackChanged];
     [self stateChanged];
 }
@@ -169,21 +211,28 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 
 - (void)willShow {
     [self view];
+    shown = YES;
     [self trackChanged];
     [self stateChanged];
     [self tick];
+    [self lyricsTick];
 }
 
 // Nothing may change on screen while the sheet slides (it is drawn as one flat bitmap then), so the timer waits.
 - (void)beginUpdates {
     [timer invalidate];
     timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+    updating = YES;
+    [self updateLyricsTimer];
     [self tick];
 }
 
 - (void)didHide {
     [timer invalidate];
     timer = nil;
+    shown = NO;
+    updating = NO;
+    [self updateLyricsTimer];
 }
 
 - (void)tick {
@@ -221,6 +270,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     artShownLarge = (img != nil);
     if (!show) show = [TPTheme placeholderArtOfSize:artSize];
     artView.image = show;
+    miniArt.image = show;
     UIColor *tint = [TPArtworkStore averageColorOfImage:(thumb ? thumb : img)];
     backdrop.image = [TPTheme backgroundGradientWithColor:tint size:CGSizeMake(64, 480)];
 }
@@ -239,15 +289,106 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 
 - (void)toggleQueue {
     showingQueue = !showingQueue;
-    artView.hidden = showingQueue;
-    artGloss.hidden = showingQueue;
-    queueTable.hidden = !showingQueue;
+    if (showingQueue && showingLyrics) {
+        showingLyrics = NO;
+        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"TPLyricsShown"];
+        [self updateLyricsTimer];
+    }
+    [self applyMode];
     if (showingQueue) {
         [self reloadQueue];
         [queueTable setContentOffset:CGPointZero animated:NO];
     }
-    UIColor *c = showingQueue ? [TPTheme accent] : [TPTheme ink75];
-    TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:c]);
+}
+
+// Which of cover / queue / lyrics is on screen. Cover is the default; the queue and the lyrics replace it (never both).
+- (void)applyMode {
+    BOOL cover = !showingQueue && !showingLyrics;
+    artView.hidden = !cover;
+    artGloss.hidden = !cover;
+    queueTable.hidden = !showingQueue;
+    lyricsView.hidden = !showingLyrics;
+    miniArt.hidden = !showingLyrics;
+    miniTitle.hidden = !showingLyrics;
+    miniArtist.hidden = !showingLyrics;
+    titleLabel.hidden = showingLyrics;
+    artistLabel.hidden = showingLyrics;
+    albumLabel.hidden = showingLyrics;
+    TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:showingQueue ? [TPTheme accent] : [TPTheme ink75]]);
+    TPSetDimButtonImage(lyricsButton, [TPTheme icon:TPIconLyrics size:24 color:showingLyrics ? [TPTheme accent] : [TPTheme ink75]]);
+}
+
+#pragma mark - lyrics
+
+- (void)toggleLyrics {
+    showingLyrics = !showingLyrics;
+    [[NSUserDefaults standardUserDefaults] setBool:showingLyrics forKey:@"TPLyricsShown"];
+    if (showingLyrics) showingQueue = NO;
+    [self applyMode];
+    if (showingLyrics) [self loadLyrics];
+    [self updateLyricsTimer];
+}
+
+- (void)updateLyricsTimer {
+    if (updating && showingLyrics) {
+        if (!lyricsTimer) lyricsTimer = [NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(lyricsTick) userInfo:nil repeats:YES];
+    } else if (lyricsTimer) {
+        [lyricsTimer invalidate];
+        lyricsTimer = nil;
+    }
+}
+
+- (void)loadLyrics {
+    TPTrack *t = [[TPPlayer shared] currentTrack];
+    [lyricsPath release];
+    lyricsPath = [t.path copy];
+    seekTargetAt = 0;
+    if (!t) { [lyricsView showMessage:@""]; return; }
+    TPLyricsState st = TPLyricsLoading;
+    TPLyrics *ly = [[TPLyricsStore shared] lyricsForTrack:t state:&st];
+    switch (st) {
+        case TPLyricsReady:
+            if (ly != lyricsView.lyrics) [lyricsView showLyrics:ly];
+            [self lyricsTick];
+            break;
+        case TPLyricsMissing:
+            [lyricsView showMessage:[TPArtistImages downloadsEnabled] ? @"No lyrics found"
+                : @"No lyrics found\n\nTurn on Download Metadata in Settings to look for them online"];
+            break;
+        case TPLyricsOffline:
+            [lyricsView showMessage:@"Couldn't reach lrclib.net"];
+            break;
+        case TPLyricsInstrumental:
+            [lyricsView showMessage:@"Instrumental"];
+            break;
+        default:
+            [lyricsView showMessage:@""];       // looking: local files answer in a blink, so no "searching" flash
+            break;
+    }
+}
+
+- (void)lyricsLoaded:(NSNotification *)n {
+    NSString *p = [[n userInfo] objectForKey:@"path"];
+    if (showingLyrics && shown && lyricsPath && [p isEqualToString:lyricsPath]) [self loadLyrics];
+}
+
+- (void)lyricsTick {
+    if (!showingLyrics || !lyricsView.lyrics.synced) return;
+    TPPlayer *p = [TPPlayer shared];
+    double t = [p currentTime];
+    if (seekTargetAt > 0) {
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (now - seekTargetAt < 1.6 && fabs(t - seekTarget) > 1.6) t = seekTarget + ([p isPlaying] ? now - seekTargetAt : 0);
+        else seekTargetAt = 0;
+    }
+    [lyricsView updateTime:t animated:updating];
+}
+
+- (void)lyricsView:(TPLyricsView *)view didSelectTime:(NSTimeInterval)time {
+    seekTarget = time;
+    seekTargetAt = CFAbsoluteTimeGetCurrent();
+    [[TPPlayer shared] seekToTime:time];
+    [self lyricsTick];
 }
 
 #pragma mark - queue table
@@ -283,7 +424,10 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     titleLabel.text = t ? t.title : @"Not Playing";
     artistLabel.text = t ? t.artist : @"";
     albumLabel.text = t ? t.album : @"";
+    miniTitle.text = t ? t.title : @"";
+    miniArtist.text = t ? t.artist : @"";
     [self updateArtForTrack:t];
+    if (showingLyrics && shown) [self loadLyrics];
     if (t) {
         [shownKey release];
         shownKey = [t.albumKey copy];

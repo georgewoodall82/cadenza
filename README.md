@@ -44,8 +44,15 @@ jailbreak on some iOS versions, see [Option 4](#option-4-no-jailbreak-the-ipa-wi
   plays everything evenly, your choice in Settings > Playback), and Home / Songs / Albums tabs. Top Songs follow Deezer's
   ranking (matched to the files you own) and fall back to your most played tracks offline. Songs sort by popularity,
   plays or A-Z; albums show their year, as a list or a grid (Settings > Interface). Artist pictures and rankings come from
-  Deezer's public API, are cached on the device, and Settings > Other > Download Artist Info turns that off. If it picks the
+  Deezer's public API, are cached on the device, and Settings > Other > Download Metadata turns that off. If it picks the
   wrong artist, choose the right one by hand from the picture menu.
+* **Synchronised lyrics**, Apple-Music style: tap the speech-bubble button on the Now Playing sheet and the cover gives way to big
+  bold lyrics that follow the song, the current line bright and the others dim, in the colours of your theme. Tap a line
+  to jump to it, drag to read ahead (it follows the song again after a moment). Cadenza looks for a `.lrc` file with the
+  same name as the song (`Song.mp3` -> `Song.lrc`, any letter case), then for lyrics inside the file (MP3, Opus, FLAC and M4A tags), then for a
+  `.txt` file. With Settings > Other > Download Metadata on, songs with none are looked up on [lrclib.net](https://lrclib.net)
+  (synchronised lyrics when they have them, plain text otherwise) and kept on the device. Downloading needs TLS 1.2, so it
+  works on iOS 5 and later; your own `.lrc` files work everywhere.
 * **Settings in tabs.** Overview, Playback, Interface and Other.
 * **Keeps playing when you press Home**, on every iOS version. Anything that multitasks uses iOS multitasking; the few
   old devices that cannot (an iPod touch 2G on iOS 4.2.1) get a tiny background service installed automatically.

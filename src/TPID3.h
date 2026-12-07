@@ -28,4 +28,6 @@
 + (TPID3Info *)readFileAtPath:(NSString *)path fileSize:(unsigned long long)fileSize;
 // Raw image bytes (JPEG/PNG) of the front cover, or nil.
 + (NSData *)artworkDataForFileAtPath:(NSString *)path;
+// Text of the first USLT (unsynchronised lyrics) frame, or nil. Read on demand, never while scanning.
++ (NSString *)lyricsForFileAtPath:(NSString *)path;
 @end

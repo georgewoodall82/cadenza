@@ -11,6 +11,7 @@ typedef struct TPOpusFile TPOpusFile;
 
 typedef struct {
     char *title, *artist, *albumArtist, *album;
+    char *lyrics;               /* LYRICS / UNSYNCEDLYRICS comment (plain text or LRC), NULL if none; up to 64 KB */
     int track, disc, year;
     int hasPicture;
 } TPOpusTags;

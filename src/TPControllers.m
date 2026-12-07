@@ -4,6 +4,7 @@
 #import "TPArtistImages.h"
 #import "TPTopTracks.h"
 #import "TPDeezer.h"
+#import "TPLyrics.h"
 #import "TPPlayer.h"
 #import "TPTheme.h"
 #import "TPHistory.h"
@@ -831,6 +832,8 @@ static NSString *TPDecadeLabel(int year) {
 
 - (NSString *)screenTitle { return @"Artists"; }
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [[TPArtistImages shared] setListLoadingPaused:NO];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [letters release]; [sections release]; [headerCache release];
     [super dealloc];
@@ -842,8 +845,37 @@ static NSString *TPDecadeLabel(int year) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artistPicturesChanged)
                                                  name:TPArtistImageDidChangeNotification object:nil];
 }
-// a picture was downloaded, chosen, removed or cleared on an artist page: rows pick up the new set
-- (void)artistPicturesChanged { [table reloadData]; }
+// A picture was downloaded, chosen, removed or cleared on an artist page: the rows on screen draw again and pick up the new
+// set (they look pictures up while drawing). Not reloadData: that rebuilds every cell, which is a visible hitch if the user
+// has already started scrolling when a download finishes.
+- (void)artistPicturesChanged {
+    for (UITableViewCell *c in [table visibleCells])
+        if ([c isKindOfClass:[TPListCell class]]) [((TPListCell *)c).rowView setNeedsDisplay];
+}
+
+#pragma mark scrolling
+
+// The one core of a 2G is shared between the scroll and the picture worker, and each finished picture repaints its row (two lines
+// of text and the picture) in the middle of the scroll. So the worker leaves the list pictures alone while a finger is on the list
+// or it is still gliding, and loads the ones on screen a moment after it comes to rest.
+- (void)scrollViewWillBeginDragging:(UIScrollView *)sv {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(resumePictures) object:nil];
+    [[TPArtistImages shared] setListLoadingPaused:YES];
+}
+- (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)decelerate {
+    if (!decelerate) [self performSelector:@selector(resumePictures) withObject:nil afterDelay:0.1];
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)sv {
+    [self performSelector:@selector(resumePictures) withObject:nil afterDelay:0.1];
+}
+- (void)resumePictures {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(resumePictures) object:nil];
+    [[TPArtistImages shared] setListLoadingPaused:NO];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self resumePictures];                    // never leave the worker held when the list is not the one being scrolled
+}
 
 - (void)loadView {
     [super loadView];
@@ -2235,7 +2267,7 @@ static NSString *TPSizeString(unsigned long long b) {
         for (NSString *root in [TPLibrary scanRoots])
             [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
         [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-        [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.6.0"]];
+        [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.7.0"]];
         [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, AAC, ALAC, Opus, FLAC"]];
     } else if (tab == 1) {                             // Playback
         [rows addObject:[self row:@"section" title:@"Sound" sub:nil right:nil]];
@@ -2263,12 +2295,13 @@ static NSString *TPSizeString(unsigned long long b) {
         [rows addObject:[self row:@"action" title:@"Albums View" sub:@"togglealbums"
                             right:TPBoolSetting(kArtistAlbumsGridKey, NO) ? @"Grid" : @"List"]];
     } else {                                           // Other
-        [rows addObject:[self row:@"section" title:@"Artist Info" sub:nil right:nil]];
-        [rows addObject:[self row:@"action" title:@"Download Artist Info" sub:@"toggleartists"
+        [rows addObject:[self row:@"section" title:@"Metadata" sub:nil right:nil]];
+        [rows addObject:[self row:@"action" title:@"Download Metadata" sub:@"toggleartists"
                             right:[TPArtistImages downloadsEnabled] ? @"On" : @"Off"]];
-        [rows addObject:[self row:@"info" title:@"Source" sub:nil right:@"Deezer.com"]];
-        [rows addObject:[self row:@"action" title:@"Clear Downloaded Artist Info" sub:@"clearartists"
-                            right:TPSizeString([[TPArtistImages shared] downloadedSize])]];
+        [rows addObject:[self row:@"info" title:@"Artist Info" sub:nil right:@"Deezer.com"]];
+        [rows addObject:[self row:@"info" title:@"Lyrics" sub:nil right:@"lrclib.net"]];
+        [rows addObject:[self row:@"action" title:@"Clear Downloaded Metadata" sub:@"clearartists"
+                            right:TPSizeString([[TPArtistImages shared] downloadedSize] + [[TPLyricsStore shared] downloadedSize])]];
         [rows addObject:[self row:@"section" title:@"Storage" sub:nil right:nil]];
         [rows addObject:[self row:@"action" title:@"Clear Artwork Cache" sub:@"clearart"
                             right:TPSizeString([[TPArtworkStore shared] diskCacheSize])]];
@@ -2375,6 +2408,7 @@ static NSString *TPSizeString(unsigned long long b) {
         } else if ([a isEqualToString:@"clearartists"]) {
             [[TPArtistImages shared] clearDownloaded];
             [[TPTopTracks shared] clearCache];
+            [[TPLyricsStore shared] clearDownloaded];
         } else if ([a isEqualToString:@"clearart"]) {
             [[TPArtworkStore shared] clearDiskCache];
             [[NSNotificationCenter defaultCenter] postNotificationName:TPArtworkDidLoadNotification object:nil

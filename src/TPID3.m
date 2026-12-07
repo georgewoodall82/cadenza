@@ -141,8 +141,9 @@ typedef struct {
     int isPIC;           // ID3v2.2 "PIC"
 } TPPicLoc;
 
-// Walks all frames. If info != NULL fills text fields. If pic != NULL records the best picture.
-static void walk_frames(TPSource *s, TPTagHeader *h, TPID3Info *info, TPPicLoc *pic) {
+// Walks all frames. If info != NULL fills text fields. If pic != NULL records the best picture, if lyr != NULL the first lyrics frame
+// (USLT, ID3v2.2 ULT).
+static void walk_frames(TPSource *s, TPTagHeader *h, TPID3Info *info, TPPicLoc *pic, TPPicLoc *lyr) {
     size_t pos = h->firstFrame;
     int major = h->major;
     size_t hdrLen = (major == 2) ? 6 : 10;
@@ -175,6 +176,12 @@ static void walk_frames(TPSource *s, TPTagHeader *h, TPID3Info *info, TPPicLoc *
         if (size == 0 || dataOff + size > h->tagEnd + 1) {
             if (size == 0) { pos = dataOff; continue; }
             break;
+        }
+
+        if (lyr && !lyr->found && (major == 2 ? strcmp(id, "ULT") == 0 : strcmp(id, "USLT") == 0)) {
+            lyr->found = 1; lyr->off = dataOff; lyr->size = size; lyr->fflags2 = ff2; lyr->isPIC = (major == 2);
+            pos = dataOff + size;
+            continue;
         }
 
         int isPic = (major == 2) ? (strcmp(id, "PIC") == 0) : (strcmp(id, "APIC") == 0);
@@ -337,11 +344,11 @@ static double TPMP3Duration(FILE *f, size_t audioStart, unsigned long long fileS
                 TPSource ms = {NULL, mem, newLen};
                 TPTagHeader h2 = h;
                 h2.tagEnd = newLen;
-                walk_frames(&ms, &h2, info, NULL);
+                walk_frames(&ms, &h2, info, NULL, NULL);
                 free(mem);
             }
         } else {
-            walk_frames(&src, &h, info, NULL);
+            walk_frames(&src, &h, info, NULL, NULL);
         }
     }
 
@@ -388,7 +395,7 @@ static double TPMP3Duration(FILE *f, size_t audioStart, unsigned long long fileS
         }
         TPPicLoc pic;
         memset(&pic, 0, sizeof(pic));
-        walk_frames(&src, &hh, NULL, &pic);
+        walk_frames(&src, &hh, NULL, &pic, NULL);
         if (pic.found && pic.size < 32 * 1024 * 1024) {
             size_t plen = 0;
             uint8_t *pl = read_frame_payload(&src, hh.major, pic.off, pic.size, pic.fflags2, pic.size, &plen);
@@ -424,6 +431,56 @@ static double TPMP3Duration(FILE *f, size_t audioStart, unsigned long long fileS
                         }
                     }
                     if (ok) result = [NSData dataWithBytes:pl + start length:plen - start];
+                }
+            }
+            free(pl);
+        }
+        free(mem);
+    }
+    fclose(f);
+    return result;
+}
+
+// Unsynchronised lyrics (USLT). Some taggers put a whole LRC file in there, so the text is returned as it is.
++ (NSString *)lyricsForFileAtPath:(NSString *)path {
+    FILE *f = fopen([path fileSystemRepresentation], "rb");
+    if (!f) return nil;
+    NSString *result = nil;
+    TPTagHeader h;
+    if (read_tag_header(f, &h) && h.tagEnd < 64 * 1024 * 1024) {
+        uint8_t *mem = NULL;
+        TPSource src = {f, NULL, 0};
+        TPTagHeader hh = h;
+        if ((h.flags & 0x80) && h.major <= 3 && h.tagEnd < 8 * 1024 * 1024) {
+            mem = (uint8_t *)malloc(h.tagEnd);
+            if (mem) {
+                fseek(f, 0, SEEK_SET);
+                size_t got = fread(mem, 1, h.tagEnd, f);
+                size_t newLen = 10 + undo_unsync(mem + 10, got > 10 ? got - 10 : 0);
+                src.f = NULL; src.mem = mem; src.memLen = newLen;
+                hh.tagEnd = newLen;
+            }
+        }
+        TPPicLoc lyr;
+        memset(&lyr, 0, sizeof(lyr));
+        walk_frames(&src, &hh, NULL, NULL, &lyr);
+        if (lyr.found && lyr.size > 5) {
+            size_t plen = 0;
+            uint8_t *pl = read_frame_payload(&src, hh.major, lyr.off, lyr.size, lyr.fflags2, 256 * 1024, &plen);
+            if (pl && plen > 5) {
+                int enc = pl[0];
+                size_t i = 4;                          // encoding byte + 3 letter language
+                if (enc == 1 || enc == 2) {            // content descriptor, terminated per encoding
+                    while (i + 1 < plen && !(pl[i] == 0 && pl[i + 1] == 0)) i += 2;
+                    i += 2;
+                } else {
+                    while (i < plen && pl[i] != 0) i++;
+                    i++;
+                }
+                if (i < plen) {
+                    // TPDecodeString stops at the first terminator and handles the byte order mark; the text itself is
+                    // not NUL terminated in practice, so hand it over as is
+                    result = TPDecodeString(pl + i, plen - i, enc);
                 }
             }
             free(pl);

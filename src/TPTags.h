@@ -6,6 +6,9 @@
 TPID3Info *TPReadTagsForPath(NSString *path, unsigned long long fileSize);
 // Raw JPEG/PNG bytes of the embedded cover, or nil.
 NSData *TPReadArtworkForPath(NSString *path);
+// The lyrics inside the file, whatever the format (MP3: USLT, Opus / FLAC: LYRICS or UNSYNCEDLYRICS comment, M4A: the lyrics atom),
+// plain text or LRC. nil if there are none. Reads the file on demand; call from a worker thread.
+NSString *TPReadEmbeddedLyricsForPath(NSString *path);
 // YES for .opus / .ogg
 BOOL TPPathIsOpus(NSString *path);
 // YES for .flac

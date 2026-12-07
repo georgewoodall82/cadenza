@@ -63,6 +63,10 @@ static void ReadItem(FILE *f, const Box *item, TPMp4Info *t) {
         if (vlen > 0 && !t->hasPicture) { t->hasPicture = 1; t->coverOff = d.payload + 8; t->coverLen = vlen; }
         return;
     }
+    if (item->type == FOURCC(0xA9, 'l', 'y', 'r')) {
+        if (vlen > 0 && !t->lyricsLen) { t->lyricsOff = d.payload + 8; t->lyricsLen = vlen; }
+        return;
+    }
     if (vlen <= 0 || vlen > 4096) return;
     uint8_t buf[4096];
     if (fseeko(f, (off_t)(d.payload + 8), SEEK_SET) != 0 || fread(buf, 1, (size_t)vlen, f) != (size_t)vlen) return;
@@ -194,5 +198,23 @@ uint8_t *tp_mp4_read_cover(const char *path, size_t *len) {
     }
     fclose(f);
     if (buf) *len = (size_t)n;
+    return buf;
+}
+
+char *tp_mp4_read_lyrics(const char *path) {
+    TPMp4Info t;
+    if (!tp_mp4_read(path, &t)) return NULL;
+    int64_t off = t.lyricsOff, n = t.lyricsLen;
+    tp_mp4_free(&t);
+    if (n <= 0 || n > 256 * 1024) return NULL;
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (buf && (fseeko(f, (off_t)off, SEEK_SET) != 0 || fread(buf, 1, (size_t)n, f) != (size_t)n)) {
+        free(buf);
+        buf = NULL;
+    }
+    fclose(f);
+    if (buf) buf[n] = 0;
     return buf;
 }

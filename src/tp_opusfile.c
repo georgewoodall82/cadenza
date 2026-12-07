@@ -190,13 +190,16 @@ void tp_vorbis_comment(TPOpusTags *t, const uint8_t *s, size_t n) {
     else if (key_is(s, n, "DISCNUMBER")) { char *v = dup_value(s, n, 10); if (v) { t->disc = atoi(v); free(v); } }
     else if (key_is(s, n, "DATE")) { char *v = dup_value(s, n, 4); if (v) { t->year = atoi(v); free(v); } }
     else if (key_is(s, n, "YEAR")) { char *v = dup_value(s, n, 4); if (v && !t->year) t->year = atoi(v); free(v); }
+    else if (key_is(s, n, "LYRICS")) { if (!t->lyrics) t->lyrics = dup_value(s, n, 6); }
+    else if (key_is(s, n, "UNSYNCEDLYRICS")) { if (!t->lyrics) t->lyrics = dup_value(s, n, 14); }
+    else if (key_is(s, n, "UNSYNCED LYRICS")) { if (!t->lyrics) t->lyrics = dup_value(s, n, 15); }
     else if (key_is(s, n, "METADATA_BLOCK_PICTURE")) { t->hasPicture = 1; }
 }
 
 /* ------------------------------------------------------------------ open */
 
 void tp_opus_tags_free(TPOpusTags *t) {
-    free(t->title); free(t->artist); free(t->albumArtist); free(t->album);
+    free(t->title); free(t->artist); free(t->albumArtist); free(t->album); free(t->lyrics);
     memset(t, 0, sizeof(*t));
 }
 

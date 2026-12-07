@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "TPViews.h"
 #import "TPModels.h"
+#import "TPLyricsView.h"
 
 @protocol TPNowPlayingDelegate <NSObject>
 - (void)nowPlayingRequestsDismiss;
@@ -10,7 +11,7 @@
 @end
 
 // Full-screen player: big artwork, scrubber, transport controls.
-@interface TPNowPlayingController : UIViewController <UITableViewDataSource, UITableViewDelegate> {
+@interface TPNowPlayingController : UIViewController <UITableViewDataSource, UITableViewDelegate, TPLyricsViewDelegate, UIGestureRecognizerDelegate> {
     UIImageView *backdrop;
     UIImageView *artView;
     UIImageView *artGloss;      // glass shine over the cover (themes with glossy covers)
@@ -27,6 +28,18 @@
     UIButton *repeatButton;
     UIButton *closeButton;
     UIButton *queueButton;
+    UIButton *lyricsButton;
+    TPLyricsView *lyricsView;   // replaces the cover while the lyrics are on (Apple Music style: small cover + title above)
+    UIImageView *miniArt;
+    UILabel *miniTitle;
+    UILabel *miniArtist;
+    BOOL showingLyrics;         // remembered between launches (TPLyricsShown)
+    BOOL shown;                 // between willShow and didHide: lyrics are only looked up while the sheet is (about to be) up
+    BOOL updating;              // between beginUpdates and didHide: the sheet is up and still
+    NSTimer *lyricsTimer;       // 0.15 s, only while the lyrics are showing; the half-second `timer` is too coarse for line changes
+    NSString *lyricsPath;       // the track the lyrics view was asked about
+    double seekTarget;          // a tapped line: the player reports the new position a moment later, meanwhile this one is used
+    CFAbsoluteTime seekTargetAt;
     UITableView *queueTable;
     NSArray *queueRows;
     BOOL showingQueue;

@@ -110,3 +110,34 @@ NSData *TPReadArtworkForPath(NSString *path) {
     }
     return [TPID3Info artworkDataForFileAtPath:path];
 }
+
+static NSString *TPLyricsString(const char *c) {
+    if (!c || !*c) return nil;
+    NSString *r = [NSString stringWithUTF8String:c];
+    if (!r) r = [[[NSString alloc] initWithBytes:c length:strlen(c) encoding:NSISOLatin1StringEncoding] autorelease];
+    return [r length] ? r : nil;
+}
+
+NSString *TPReadEmbeddedLyricsForPath(NSString *path) {
+    if (TPPathIsOpus(path)) {
+        TPOpusFile *f = tp_opus_open([path fileSystemRepresentation]);
+        if (!f) return nil;
+        NSString *r = TPLyricsString(tp_opus_tags(f)->lyrics);
+        tp_opus_close(f);
+        return r;
+    }
+    if (TPPathIsFlac(path)) {
+        TPFlac *f = tp_flac_open([path fileSystemRepresentation]);
+        if (!f) return nil;
+        NSString *r = TPLyricsString(tp_flac_tags(f)->lyrics);
+        tp_flac_close(f);
+        return r;
+    }
+    if (TPPathIsMp4(path)) {
+        char *c = tp_mp4_read_lyrics([path fileSystemRepresentation]);
+        NSString *r = TPLyricsString(c);
+        free(c);
+        return r;
+    }
+    return [TPID3Info lyricsForFileAtPath:path];
+}
