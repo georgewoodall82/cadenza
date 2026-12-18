@@ -12,15 +12,16 @@ and the `tempod` service keep the original code name so that existing installs u
 
 ```sh
 export THEOS=~/theos
-make                     # all slices (ARCHS = armv6 armv7 arm64) -> .theos/obj/Tempo.app/Tempo (fat) + .theos/obj/tempod
+make                     # all slices (ARCHS = armv6 armv7 armv7s arm64) -> .theos/obj/Tempo.app/Tempo (fat) + .theos/obj/tempod
 make ARCHS=armv7         # one slice only (command line overrides the Makefile)
 make clean
-tools/package.sh         # universal .deb (armv6+armv7+arm64), no fakeroot needed (use this in sandboxes/CI)
+tools/package.sh         # universal .deb (armv6+armv7+armv7s+arm64), no fakeroot needed (use this in sandboxes/CI)
 tools/package.sh armv6   # iPod touch 2G only, with the tempod service
 tools/package.sh armv7   # iPod touch 3G/4G/5G only, no tempod
+tools/package.sh armv7s  # iPhone 5/5c only (armv7s PIE slice), no tempod
 tools/package.sh arm64   # iPod touch 6G/7G + 64-bit iPhones only, no tempod
 tools/package.sh rootless # same arm64 build as a rootless (/var/jb, iphoneos-arm64) package for Dopamine
-python3 tools/verify_binary.py <binary> [armv6,armv7,arm64]   # slices + code-signature page hashes (package.sh runs it)
+python3 tools/verify_binary.py <binary> [armv6,armv7,armv7s,arm64]   # slices + code-signature page hashes (package.sh runs it)
 ```
 `make package` also works where libfakeroot does, but only for whatever `ARCHS` is set; `tools/package.sh` wipes `.theos`
 first (a stale lipo'd file from another variant must never be reused) and is the reference way to produce packages.
@@ -80,7 +81,8 @@ The 4.3 SDK has no arm64 at all and `ios4ld.py` is 32-bit only, so for `-arch ar
   installed as **`ldid-procursus`** on PATH (or `$LDID_REAL`), *not* as `ldid`, because Theos prefers a PATH `ldid` over the
   shim and would then re-sign the armv6/armv7 slices with it too. Build: `git clone --recursive
   https://github.com/ProcursusTeam/ldid && make` (needs `libplist-devel`, `openssl-devel`). `toolchain/bin/ldid` signs
-  armv6/armv7 slices itself and hands only the arm64 slice to it. `lipo` builds the fat file as before.
+  armv6/armv7 slices itself and hands the armv7s slice (signed with `entitlements-ios10.plist`) and the arm64 slice to it.
+  `lipo` builds the fat file as before.
 
 
 ## Layout
